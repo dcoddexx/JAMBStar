@@ -9,6 +9,8 @@ export interface SystemSettings {
   maintenance_message: string
   maintenance_auto_on_at: string | null
   maintenance_auto_off_at: string | null
+  auto_payout_enabled?: boolean
+  auto_payout_max_amount?: number
   updated_at: string
 }
 

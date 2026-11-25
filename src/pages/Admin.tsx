@@ -15,6 +15,7 @@ type WalletRow = Database['public']['Tables']['wallets']['Row']
 type ReferralRow = Database['public']['Tables']['referrals']['Row']
 type MonetizationAuditLogRow = Database['public']['Tables']['monetization_audit_logs']['Row']
 type WalletTransactionRow = Database['public']['Tables']['wallet_transactions']['Row']
+type AdminNotificationRow = Database['public']['Tables']['admin_notifications']['Row']
 
 export interface Profile {
   id: string
@@ -41,6 +42,7 @@ export interface Profile {
   can_manage_monetization_invites?: boolean
   can_view_monetization?: boolean
   can_manage_maintenance?: boolean
+  can_process_payouts?: boolean
   last_read_notices?: string | null
   created_at: string
 }
@@ -151,7 +153,23 @@ type AdminTab = 'analytics' | 'questions' | 'support' | 'notices' | 'users' | 'a
 
 export const Admin: React.FC = () => {
   // Navigation & Authentication
-  const [activeTab, setActiveTab] = useState<AdminTab>('analytics')
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    const params = new URLSearchParams(window.location.search)
+    const t = params.get('tab')
+    if (
+      t === 'monetization' ||
+      t === 'security' ||
+      t === 'settings' ||
+      t === 'access' ||
+      t === 'users' ||
+      t === 'notices' ||
+      t === 'support' ||
+      t === 'questions'
+    ) {
+      return t
+    }
+    return 'analytics'
+  })
   const [currentUser, setCurrentUser] = useState<{
     id: string
     email?: string
@@ -165,6 +183,7 @@ export const Admin: React.FC = () => {
     can_manage_monetization_invites?: boolean
     can_view_monetization?: boolean
     can_manage_maintenance?: boolean
+    can_process_payouts?: boolean
   } | null>(null)
   const [loadingUser, setLoadingUser] = useState<boolean>(true)
 
@@ -188,8 +207,19 @@ export const Admin: React.FC = () => {
   const [auditEventFilter, setAuditEventFilter] = useState<string>('all')
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState<string>('all')
   const [loadingAdminMonetization, setLoadingAdminMonetization] = useState<boolean>(false)
-  const [payoutStatusFilter, setPayoutStatusFilter] = useState<'all' | 'pending' | 'completed' | 'rejected'>('all')
+  const [payoutStatusFilter, setPayoutStatusFilter] = useState<'all' | 'pending' | 'processing' | 'completed' | 'failed' | 'rejected'>('all')
   const [payoutProcessingId, setPayoutProcessingId] = useState<string | null>(null)
+  const [adminNotifications, setAdminNotifications] = useState<AdminNotificationRow[]>([])
+  const [showResolvedAlerts, setShowResolvedAlerts] = useState<boolean>(false)
+  const [manualPayoutModal, setManualPayoutModal] = useState<{
+    payout: PayoutRow
+    receiptNote: string
+    submitting: boolean
+    error: string | null
+  } | null>(null)
+  const [autoPayoutEnabled, setAutoPayoutEnabled] = useState<boolean>(false)
+  const [autoPayoutMaxAmount, setAutoPayoutMaxAmount] = useState<string>('5000')
+  const [savingAutoPayout, setSavingAutoPayout] = useState<boolean>(false)
 
   // User Management State
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -336,6 +366,7 @@ export const Admin: React.FC = () => {
   const canManageMonetizationInvites = isSuperAdmin || currentUser?.can_manage_monetization_invites === true
   const canViewMonetization = isSuperAdmin || currentUser?.can_view_monetization === true
   const canManageMaintenance = isSuperAdmin || currentUser?.can_manage_maintenance === true
+  const canProcessPayouts = isSuperAdmin || currentUser?.can_process_payouts === true
   const adminPendingPayoutsCount = useMemo(
     () => adminPayouts.filter((p) => p.status === 'pending').length,
     [adminPayouts]
@@ -377,6 +408,7 @@ export const Admin: React.FC = () => {
           can_manage_monetization_invites: profile?.can_manage_monetization_invites === true,
           can_view_monetization: profile?.can_view_monetization === true,
           can_manage_maintenance: profile?.can_manage_maintenance === true,
+          can_process_payouts: profile?.can_process_payouts === true,
         })
       }
     } catch (err) {
@@ -810,7 +842,8 @@ export const Admin: React.FC = () => {
       | 'can_manage_pro'
       | 'can_manage_monetization_invites'
       | 'can_view_monetization'
-      | 'can_manage_maintenance',
+      | 'can_manage_maintenance'
+      | 'can_process_payouts',
     currentVal: boolean
   ) => {
     if (!isSuperAdmin) {
@@ -923,6 +956,8 @@ export const Admin: React.FC = () => {
     try {
       const s = await fetchSystemSettings()
       setMaintenanceSettings(s)
+      setAutoPayoutEnabled(s.auto_payout_enabled === true)
+      setAutoPayoutMaxAmount(String(s.auto_payout_max_amount ?? 5000))
     } catch (err) {
       console.warn('Failed to load maintenance settings:', err)
     } finally {
@@ -1136,12 +1171,51 @@ export const Admin: React.FC = () => {
         .limit(100)
 
       if (txData) setAdminTransactions(txData)
+
+      const { data: notifData } = await supabase
+        .from('admin_notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50)
+
+      if (notifData) setAdminNotifications(notifData)
+
+      const s = await fetchSystemSettings()
+      setAutoPayoutEnabled(s.auto_payout_enabled === true)
+      setAutoPayoutMaxAmount(String(s.auto_payout_max_amount ?? 5000))
     } catch (err) {
       console.warn('Error fetching admin monetization data:', err)
     } finally {
       setLoadingAdminMonetization(false)
     }
   }
+
+  // Live Realtime Sync for Payouts & Admin Payout Notifications
+  useEffect(() => {
+    if (!canViewMonetization && !canProcessPayouts) return
+
+    const channel = supabase
+      .channel('admin-payouts-realtime-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'payouts' },
+        () => {
+          fetchAdminMonetizationData()
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'admin_notifications' },
+        () => {
+          fetchAdminMonetizationData()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [canViewMonetization, canProcessPayouts])
 
   // Fetch System-Wide Security Audit Logs & Login Telemetry
   const fetchSecurityAuditData = async () => {
@@ -1311,37 +1385,140 @@ export const Admin: React.FC = () => {
     }
   }
 
-  // Payout Actions using atomic SECURITY DEFINER RPC
-  const handleApprovePayout = async (payoutId: string) => {
-    setPayoutProcessingId(payoutId)
+  // Payout Actions using atomic SECURITY DEFINER RPCs & Edge Functions
+  const handlePaystackAdminPayout = async (payout: PayoutRow) => {
+    if (!canProcessPayouts) {
+      setProfileActionMsg({ type: 'error', text: 'Unauthorized: You do not have permission to process payouts.' })
+      return
+    }
+    if (
+      !window.confirm(
+        `Send ₦${Number(payout.amount).toLocaleString()} via Paystack Transfer to ${payout.account_name} (${payout.bank_name} • ${payout.account_number})?`
+      )
+    ) {
+      return
+    }
+
+    setPayoutProcessingId(payout.id)
     try {
-      const nowIso = new Date().toISOString()
-      const { data, error } = await supabase.rpc('admin_process_payout', {
-        p_payout_id: payoutId,
-        p_action: 'approve',
-        p_notes: 'Approved by admin',
+      const { data: edgeData, error: edgeErr } = await supabase.functions.invoke('execute-paystack-payout', {
+        body: { payout_id: payout.id, mode: 'paystack_admin' },
+      })
+
+      if (edgeErr) throw new Error(edgeErr.message || 'Failed to invoke Paystack payout function.')
+
+      if (edgeData?.success) {
+        setProfileActionMsg({
+          type: 'success',
+          text:
+            edgeData.status === 'completed'
+              ? `⚡ Paystack transfer of ₦${Number(payout.amount).toLocaleString()} completed!`
+              : `⚡ Paystack transfer of ₦${Number(payout.amount).toLocaleString()} initiated (awaiting bank webhook).`,
+        })
+      } else if (edgeData?.fallback_to_manual) {
+        setProfileActionMsg({
+          type: 'error',
+          text: edgeData.message || 'Paystack balance is low. Payout reverted to pending for manual bank transfer.',
+        })
+      } else {
+        setProfileActionMsg({
+          type: 'error',
+          text: edgeData?.message || 'Paystack transfer could not be completed.',
+        })
+      }
+
+      setTimeout(() => setProfileActionMsg(null), 6000)
+      await fetchAdminMonetizationData()
+    } catch (err: unknown) {
+      const e = err as Error
+      setProfileActionMsg({ type: 'error', text: `Paystack transfer error: ${e.message}` })
+    } finally {
+      setPayoutProcessingId(null)
+    }
+  }
+
+  const handleManualPayoutSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!manualPayoutModal) return
+    const cleanNote = manualPayoutModal.receiptNote.trim()
+    if (cleanNote.length < 4) {
+      setManualPayoutModal((prev) =>
+        prev ? { ...prev, error: 'Please enter a valid Bank Session ID / Transfer Reference (min 4 characters).' } : null
+      )
+      return
+    }
+
+    setManualPayoutModal((prev) => (prev ? { ...prev, submitting: true, error: null } : null))
+    try {
+      const { data, error } = await supabase.rpc('admin_record_manual_payout', {
+        p_payout_id: manualPayoutModal.payout.id,
+        p_receipt_note: cleanNote,
       })
 
       if (error) throw error
-      if (data && data.success === false) {
-        throw new Error(data.message || 'Failed to approve payout')
+      if (!data?.success) {
+        throw new Error(data?.message || 'Failed to record manual payout.')
       }
 
-      setAdminPayouts((prev) =>
-        prev.map((p) =>
-          p.id === payoutId
-            ? { ...p, status: 'completed', processed_at: nowIso }
-            : p
-        )
-      )
-      setProfileActionMsg({ type: 'success', text: 'Payout request marked as completed.' })
-      setTimeout(() => setProfileActionMsg(null), 3000)
-      fetchAdminMonetizationData()
+      setProfileActionMsg({
+        type: 'success',
+        text: `🏦 Manual bank payout of ₦${Number(manualPayoutModal.payout.amount).toLocaleString()} recorded and alerts resolved.`,
+      })
+      setManualPayoutModal(null)
+      setTimeout(() => setProfileActionMsg(null), 5000)
+      await fetchAdminMonetizationData()
     } catch (err: unknown) {
-      const e = err as Error
-      setProfileActionMsg({ type: 'error', text: `Failed to approve payout: ${e.message}` })
+      const errObj = err as Error
+      setManualPayoutModal((prev) =>
+        prev ? { ...prev, submitting: false, error: errObj.message || 'Failed to record manual payout.' } : null
+      )
+    }
+  }
+
+  const handleSaveAutoPayoutSettings = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!isSuperAdmin) return
+    const maxAmt = Number(autoPayoutMaxAmount)
+    if (isNaN(maxAmt) || maxAmt < 500) {
+      setProfileActionMsg({ type: 'error', text: 'Max Auto-Payout Amount must be at least ₦500.' })
+      return
+    }
+
+    setSavingAutoPayout(true)
+    try {
+      const res = await updateSystemSettings({
+        auto_payout_enabled: autoPayoutEnabled,
+        auto_payout_max_amount: maxAmt,
+      })
+      if (!res.success) throw new Error(res.error || 'Failed to save auto-payout settings.')
+
+      setProfileActionMsg({
+        type: 'success',
+        text: `Auto-Payout settings saved (${autoPayoutEnabled ? 'Enabled' : 'Disabled'}, max ₦${maxAmt.toLocaleString()}).`,
+      })
+      setTimeout(() => setProfileActionMsg(null), 4000)
+    } catch (err: unknown) {
+      const errObj = err as Error
+      setProfileActionMsg({ type: 'error', text: errObj.message })
     } finally {
-      setPayoutProcessingId(null)
+      setSavingAutoPayout(false)
+    }
+  }
+
+  const handleMarkNotificationRead = async (notifId: string) => {
+    try {
+      await supabase.rpc('mark_admin_notification_read', { p_notification_id: notifId })
+      if (currentUser?.id) {
+        setAdminNotifications((prev) =>
+          prev.map((n) =>
+            n.id === notifId && !n.read_by.includes(currentUser.id)
+              ? { ...n, read_by: [...n.read_by, currentUser.id] }
+              : n
+          )
+        )
+      }
+    } catch (err) {
+      console.warn('Could not mark notification read:', err)
     }
   }
 
@@ -4146,6 +4323,7 @@ export const Admin: React.FC = () => {
                           <th className="py-3.5 px-4 text-center">View Monetization</th>
                           <th className="py-3.5 px-4 text-center">Manage Invites</th>
                           <th className="py-3.5 px-4 text-center">Manage Maintenance</th>
+                          <th className="py-3.5 px-4 text-center">Process Payouts</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -4159,6 +4337,7 @@ export const Admin: React.FC = () => {
                             const canViewMonet = adm.can_view_monetization === true
                             const canManageInvites = adm.can_manage_monetization_invites === true
                             const canMaintenance = adm.can_manage_maintenance === true
+                            const canPayouts = adm.can_process_payouts === true
 
                             return (
                               <tr key={adm.id} className="hover:bg-gray-50/70 transition-colors">
@@ -4349,6 +4528,32 @@ export const Admin: React.FC = () => {
                                   </button>
                                   <span className="block text-[10px] text-gray-500 mt-0.5">
                                     {canMaintenance ? 'Allowed' : 'Restricted'}
+                                  </span>
+                                </td>
+
+                                {/* Toggle: Can Process Payouts */}
+                                <td className="py-4 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleAdminPermission(
+                                        adm.id,
+                                        'can_process_payouts',
+                                        canPayouts
+                                      )
+                                    }
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${
+                                      canPayouts ? 'bg-emerald-600' : 'bg-gray-300'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                        canPayouts ? 'translate-x-6' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                  <span className="block text-[10px] text-gray-500 mt-0.5 font-medium">
+                                    {canPayouts ? '⚡ Authorized' : 'Restricted'}
                                   </span>
                                 </td>
                               </tr>
@@ -4849,6 +5054,162 @@ export const Admin: React.FC = () => {
                 </div>
               </div>
 
+              {/* Super Admin: Auto-Payout Settings Card */}
+              {isSuperAdmin && (
+                <form
+                  onSubmit={handleSaveAutoPayoutSettings}
+                  className="bg-white p-5 sm:p-6 rounded-2xl border border-emerald-200 shadow-2xs space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                        <span>⚡</span>
+                        <span>Automatic Paystack Payouts</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            autoPayoutEnabled
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-gray-100 text-gray-600'
+                          }`}
+                        >
+                          {autoPayoutEnabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </h3>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        When enabled, affiliate withdrawals up to the maximum threshold automatically execute via Paystack. Low Paystack balance falls back to manual admin transfer with instant alerts.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAutoPayoutEnabled((prev) => !prev)}
+                      className={`relative inline-flex h-7 w-13 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                        autoPayoutEnabled ? 'bg-emerald-600' : 'bg-gray-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                          autoPayoutEnabled ? 'translate-x-7' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-3 pt-2 border-t border-gray-100">
+                    <div className="flex-1 max-w-xs">
+                      <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">
+                        Max Auto-Payout Amount (₦)
+                      </label>
+                      <input
+                        type="number"
+                        min={500}
+                        step={100}
+                        value={autoPayoutMaxAmount}
+                        onChange={(e) => setAutoPayoutMaxAmount(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-mono text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingAutoPayout}
+                      className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {savingAutoPayout ? 'Saving...' : 'Save Auto-Payout Settings'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Action-Required Alert Banner (Targeted to Super Admin & can_process_payouts Admins) */}
+              {canProcessPayouts && adminNotifications.length > 0 && (() => {
+                const unresolved = adminNotifications.filter((n) => !n.is_resolved)
+                const resolved = adminNotifications.filter((n) => n.is_resolved)
+
+                return (
+                  <div className="space-y-3">
+                    {unresolved.length > 0 && (
+                      <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs sm:text-sm font-black text-amber-900 uppercase tracking-wider flex items-center gap-2">
+                            <span>🔔</span>
+                            <span>Action-Required Payout Alerts ({unresolved.length})</span>
+                          </h3>
+                        </div>
+                        <div className="space-y-2 max-h-64 overflow-y-auto">
+                          {unresolved.map((notif) => {
+                            const isCritical = notif.severity === 'critical' || notif.type === 'PAYOUT_LOW_BALANCE' || notif.type === 'PAYOUT_FAILED'
+                            const isReadByMe = currentUser?.id ? notif.read_by.includes(currentUser.id) : false
+                            return (
+                              <div
+                                key={notif.id}
+                                className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                                  isCritical
+                                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                                    : 'bg-white border-amber-200 text-gray-800'
+                                }`}
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                    <span>{isCritical ? '🚨' : '⏳'}</span>
+                                    <span>{notif.title}</span>
+                                    {!isReadByMe && (
+                                      <span className="px-1.5 py-0.2 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
+                                        New
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[11px] opacity-90">{notif.message}</p>
+                                  <div className="text-[10px] opacity-70 font-mono">
+                                    {new Date(notif.created_at).toLocaleString('en-GB')}
+                                  </div>
+                                </div>
+                                {!isReadByMe && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkNotificationRead(notif.id)}
+                                    className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/80 hover:bg-white border border-gray-300 text-gray-700 cursor-pointer"
+                                  >
+                                    Acknowledge
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {resolved.length > 0 && (
+                      <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => setShowResolvedAlerts((prev) => !prev)}
+                          className="w-full flex items-center justify-between text-xs font-bold text-gray-600 hover:text-gray-900 cursor-pointer"
+                        >
+                          <span>✅ Recently Resolved Payout Alerts ({resolved.length})</span>
+                          <span>{showResolvedAlerts ? 'Hide ▲' : 'Show ▼'}</span>
+                        </button>
+                        {showResolvedAlerts && (
+                          <div className="mt-3 space-y-2 max-h-48 overflow-y-auto border-t border-gray-100 pt-2">
+                            {resolved.slice(0, 15).map((notif) => (
+                              <div key={notif.id} className="text-[11px] text-gray-600 flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-gray-50 last:border-0">
+                                <div>
+                                  <span className="font-semibold text-gray-800">{notif.title}</span>
+                                  {notif.resolved_note && <span className="text-gray-500"> — {notif.resolved_note}</span>}
+                                </div>
+                                <div className="text-[10px] font-mono text-gray-400 shrink-0">
+                                  Settled by {notif.resolved_by_email || 'Admin'}
+                                  {notif.resolved_at ? ` • ${new Date(notif.resolved_at).toLocaleDateString('en-GB')}` : ''}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
+
               {/* 4 Monetization Stat Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs space-y-2">
@@ -4926,18 +5287,22 @@ export const Admin: React.FC = () => {
 
                   <div className="flex items-center gap-1.5 text-xs">
                     <span className="font-semibold text-gray-500">Status:</span>
-                    <select
-                      value={payoutStatusFilter}
-                      onChange={(e) =>
-                        setPayoutStatusFilter(e.target.value as 'all' | 'pending' | 'completed' | 'rejected')
-                      }
-                      className="px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="all">All Payouts ({adminPayouts.length})</option>
-                      <option value="pending">Pending ({adminPendingPayoutsCount})</option>
-                      <option value="completed">Completed</option>
-                      <option value="rejected">Rejected</option>
-                    </select>
+                      <select
+                        value={payoutStatusFilter}
+                        onChange={(e) =>
+                          setPayoutStatusFilter(
+                            e.target.value as 'all' | 'pending' | 'processing' | 'completed' | 'failed' | 'rejected'
+                          )
+                        }
+                        className="px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      >
+                        <option value="all">All Payouts ({adminPayouts.length})</option>
+                        <option value="pending">Pending ({adminPendingPayoutsCount})</option>
+                        <option value="processing">Processing</option>
+                        <option value="completed">Completed</option>
+                        <option value="failed">Failed</option>
+                        <option value="rejected">Rejected</option>
+                      </select>
                   </div>
                 </div>
 
@@ -4988,6 +5353,16 @@ export const Admin: React.FC = () => {
                                   <div className="font-mono text-[11px] text-gray-600">
                                     {payout.account_number} ({payout.account_name})
                                   </div>
+                                  {payout.status === 'pending' && payout.failure_reason && (
+                                    <div className="mt-1 inline-block px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                                      ⚠️ {payout.failure_reason}
+                                    </div>
+                                  )}
+                                  {payout.status === 'failed' && payout.failure_reason && (
+                                    <div className="mt-1 text-[10px] text-rose-600 font-medium">
+                                      Failed: {payout.failure_reason}
+                                    </div>
+                                  )}
                                 </td>
 
                                 <td className="py-3 px-4 text-xs font-mono text-gray-500">
@@ -4998,46 +5373,95 @@ export const Admin: React.FC = () => {
                                   })}
                                 </td>
 
-                                <td className="py-3 px-4">
+                                <td className="py-3 px-4 space-y-1">
                                   <span
-                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                    className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                                       payout.status === 'completed'
                                         ? 'bg-emerald-100 text-emerald-800'
-                                        : payout.status === 'rejected'
+                                        : payout.status === 'processing'
+                                        ? 'bg-blue-100 text-blue-800 animate-pulse'
+                                        : payout.status === 'rejected' || payout.status === 'failed'
                                         ? 'bg-rose-100 text-rose-800'
                                         : 'bg-amber-100 text-amber-800'
                                     }`}
                                   >
-                                    {payout.status}
+                                    {payout.status === 'processing' ? 'Processing via Paystack...' : payout.status}
                                   </span>
+
+                                  {(payout.status === 'completed' || payout.status === 'failed' || payout.status === 'rejected') && (
+                                    <div className="space-y-0.5 text-[10px] text-gray-500">
+                                      {payout.payout_method && (
+                                        <div className="font-semibold text-gray-700">
+                                          {payout.payout_method === 'paystack_auto'
+                                            ? '⚡ Auto Paystack'
+                                            : payout.payout_method === 'paystack_admin'
+                                            ? '⚡ Admin Paystack'
+                                            : '🏦 Manual Bank'}
+                                        </div>
+                                      )}
+                                      {(payout.manual_receipt_note || payout.transfer_reference) && (
+                                        <div className="font-mono truncate max-w-[180px]" title={payout.manual_receipt_note || payout.transfer_reference || ''}>
+                                          Ref: {payout.manual_receipt_note || payout.transfer_reference}
+                                        </div>
+                                      )}
+                                      {payout.processed_by_email && (
+                                        <div className="text-gray-500">
+                                          Settled by: <span className="font-semibold">{payout.processed_by_email}</span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                 </td>
 
                                 <td className="py-3 px-4 text-right">
                                   {payout.status === 'pending' ? (
-                                    <div className="flex items-center justify-end gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={payoutProcessingId === payout.id}
-                                        onClick={() => handleApprovePayout(payout.id)}
-                                        className="px-3 py-1 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
-                                      >
-                                        Approve
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={payoutProcessingId === payout.id}
-                                        onClick={() => handleRejectPayout(payout)}
-                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
-                                      >
-                                        Reject
-                                      </button>
-                                    </div>
+                                    canProcessPayouts ? (
+                                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={payoutProcessingId === payout.id}
+                                          onClick={() => handlePaystackAdminPayout(payout)}
+                                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
+                                        >
+                                          ⚡ Pay via Paystack
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={payoutProcessingId === payout.id}
+                                          onClick={() =>
+                                            setManualPayoutModal({
+                                              payout,
+                                              receiptNote: '',
+                                              submitting: false,
+                                              error: null,
+                                            })
+                                          }
+                                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer disabled:opacity-50"
+                                        >
+                                          🏦 Mark Paid Manually
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={payoutProcessingId === payout.id}
+                                          onClick={() => handleRejectPayout(payout)}
+                                          className="px-2 py-1 rounded-lg text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
+                                        >
+                                          Reject & Refund
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-gray-400 italic">View Only</span>
+                                    )
+                                  ) : payout.status === 'processing' ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                      🔒 Locked ({payout.processed_by_email || 'Paystack'})
+                                    </span>
                                   ) : payout.notes ? (
                                     <span className="text-[11px] text-gray-400 italic" title={payout.notes}>
                                       Note: {payout.notes}
                                     </span>
                                   ) : (
-                                    <span className="text-xs text-gray-400">Processed</span>
+                                    <span className="text-xs text-gray-400">Settled</span>
                                   )}
                                 </td>
                               </tr>
@@ -6431,6 +6855,99 @@ export const Admin: React.FC = () => {
                 {deletingNotice ? 'Deleting...' : 'Confirm Delete'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* ======================================================================= */}
+      {/* MODAL: RECORD MANUAL BANK PAYOUT                                        */}
+      {/* ======================================================================= */}
+      {manualPayoutModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] mx-auto">
+            <div className="p-5 bg-gradient-to-r from-indigo-600 to-slate-800 text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base flex items-center gap-2">
+                  <span>🏦</span>
+                  <span>Record Manual Bank Payout</span>
+                </h3>
+                <p className="text-xs text-indigo-100 mt-0.5">
+                  Confirm bank transfer &amp; resolve payout alerts
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManualPayoutModal(null)}
+                className="w-8 h-8 rounded-full bg-black/10 hover:bg-black/20 text-white flex items-center justify-center cursor-pointer font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleManualPayoutSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-500">Amount to Transfer:</span>
+                  <span className="font-black font-mono text-gray-900 text-sm">
+                    ₦{Number(manualPayoutModal.payout.amount).toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-500">Bank:</span>
+                  <span className="font-semibold text-gray-800">{manualPayoutModal.payout.bank_name}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-500">Account:</span>
+                  <span className="font-mono text-gray-800">
+                    {manualPayoutModal.payout.account_number} • {manualPayoutModal.payout.account_name}
+                  </span>
+                </div>
+              </div>
+
+              {manualPayoutModal.error && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+                  {manualPayoutModal.error}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Bank Transfer Session ID / Receipt Note <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={manualPayoutModal.receiptNote}
+                  onChange={(e) =>
+                    setManualPayoutModal((prev) =>
+                      prev ? { ...prev, receiptNote: e.target.value, error: null } : null
+                    )
+                  }
+                  placeholder="e.g. NIP-000014261125-9832 or GTB Transfer Ref"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                  minLength={4}
+                />
+                <p className="text-[11px] text-gray-400 mt-1">
+                  Recorded permanently in the financial audit log and visible to all admins to prevent duplicate transfers.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setManualPayoutModal(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={manualPayoutModal.submitting}
+                  className="px-5 py-2 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  {manualPayoutModal.submitting ? 'Recording...' : 'Confirm Paid Manually'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

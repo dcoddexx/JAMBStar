@@ -26,6 +26,8 @@ export interface Database {
           can_manage_monetization_invites?: boolean
           can_view_monetization?: boolean
           can_manage_maintenance?: boolean
+          can_process_payouts?: boolean
+          paystack_recipient_code?: string | null
           monetization_status: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at: string | null
           referral_code: string | null
@@ -58,6 +60,8 @@ export interface Database {
           can_manage_monetization_invites?: boolean
           can_view_monetization?: boolean
           can_manage_maintenance?: boolean
+          can_process_payouts?: boolean
+          paystack_recipient_code?: string | null
           monetization_status?: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at?: string | null
           referral_code?: string | null
@@ -90,6 +94,8 @@ export interface Database {
           can_manage_monetization_invites?: boolean
           can_view_monetization?: boolean
           can_manage_maintenance?: boolean
+          can_process_payouts?: boolean
+          paystack_recipient_code?: string | null
           monetization_status?: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at?: string | null
           referral_code?: string | null
@@ -424,10 +430,16 @@ export interface Database {
           bank_code: string
           account_number: string
           account_name: string
-          status: 'pending' | 'processing' | 'completed' | 'rejected'
+          status: 'pending' | 'processing' | 'completed' | 'rejected' | 'failed'
           reference: string | null
+          payout_method?: 'paystack_auto' | 'paystack_admin' | 'manual_bank' | null
+          transfer_reference?: string | null
+          paystack_transfer_code?: string | null
+          manual_receipt_note?: string | null
+          failure_reason?: string | null
           processed_at: string | null
           processed_by: string | null
+          processed_by_email?: string | null
           notes: string | null
           created_at: string
           updated_at: string
@@ -440,10 +452,16 @@ export interface Database {
           bank_code: string
           account_number: string
           account_name: string
-          status?: 'pending' | 'processing' | 'completed' | 'rejected'
+          status?: 'pending' | 'processing' | 'completed' | 'rejected' | 'failed'
           reference?: string | null
+          payout_method?: 'paystack_auto' | 'paystack_admin' | 'manual_bank' | null
+          transfer_reference?: string | null
+          paystack_transfer_code?: string | null
+          manual_receipt_note?: string | null
+          failure_reason?: string | null
           processed_at?: string | null
           processed_by?: string | null
+          processed_by_email?: string | null
           notes?: string | null
           created_at?: string
           updated_at?: string
@@ -456,13 +474,66 @@ export interface Database {
           bank_code?: string
           account_number?: string
           account_name?: string
-          status?: 'pending' | 'processing' | 'completed' | 'rejected'
+          status?: 'pending' | 'processing' | 'completed' | 'rejected' | 'failed'
           reference?: string | null
+          payout_method?: 'paystack_auto' | 'paystack_admin' | 'manual_bank' | null
+          transfer_reference?: string | null
+          paystack_transfer_code?: string | null
+          manual_receipt_note?: string | null
+          failure_reason?: string | null
           processed_at?: string | null
           processed_by?: string | null
+          processed_by_email?: string | null
           notes?: string | null
           created_at?: string
           updated_at?: string
+        }
+      }
+      admin_notifications: {
+        Row: {
+          id: string
+          payout_id: string | null
+          type: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED'
+          title: string
+          message: string
+          severity: 'warning' | 'critical' | 'info'
+          read_by: string[]
+          is_resolved: boolean
+          resolved_by: string | null
+          resolved_by_email: string | null
+          resolved_note: string | null
+          resolved_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          payout_id?: string | null
+          type: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED'
+          title: string
+          message: string
+          severity?: 'warning' | 'critical' | 'info'
+          read_by?: string[]
+          is_resolved?: boolean
+          resolved_by?: string | null
+          resolved_by_email?: string | null
+          resolved_note?: string | null
+          resolved_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          payout_id?: string | null
+          type?: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED'
+          title?: string
+          message?: string
+          severity?: 'warning' | 'critical' | 'info'
+          read_by?: string[]
+          is_resolved?: boolean
+          resolved_by?: string | null
+          resolved_by_email?: string | null
+          resolved_note?: string | null
+          resolved_at?: string | null
+          created_at?: string
         }
       }
       system_settings: {
@@ -472,6 +543,8 @@ export interface Database {
           maintenance_message: string
           maintenance_auto_on_at: string | null
           maintenance_auto_off_at: string | null
+          auto_payout_enabled?: boolean
+          auto_payout_max_amount?: number
           updated_at: string
         }
         Insert: {
@@ -480,6 +553,8 @@ export interface Database {
           maintenance_message?: string
           maintenance_auto_on_at?: string | null
           maintenance_auto_off_at?: string | null
+          auto_payout_enabled?: boolean
+          auto_payout_max_amount?: number
           updated_at?: string
         }
         Update: {
@@ -488,6 +563,8 @@ export interface Database {
           maintenance_message?: string
           maintenance_auto_on_at?: string | null
           maintenance_auto_off_at?: string | null
+          auto_payout_enabled?: boolean
+          auto_payout_max_amount?: number
           updated_at?: string
         }
       }
@@ -767,6 +844,37 @@ export interface Database {
           p_window_seconds: number
         }
         Returns: boolean
+      }
+      mark_admin_notification_read: {
+        Args: {
+          p_notification_id: string
+        }
+        Returns: {
+          success: boolean
+        }
+      }
+      claim_payout_for_paystack: {
+        Args: {
+          p_payout_id: string
+          p_mode?: string
+        }
+        Returns: {
+          success: boolean
+          message?: string
+          payout?: Json
+        }
+      }
+      admin_record_manual_payout: {
+        Args: {
+          p_payout_id: string
+          p_receipt_note: string
+        }
+        Returns: {
+          success: boolean
+          status?: string
+          processed_by_email?: string
+          message?: string
+        }
       }
     }
   }

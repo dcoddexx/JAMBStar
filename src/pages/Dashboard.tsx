@@ -79,8 +79,13 @@ export interface PayoutData {
   bank_code: string
   account_number: string
   account_name: string
-  status: 'pending' | 'processing' | 'completed' | 'rejected'
+  status: 'pending' | 'processing' | 'completed' | 'rejected' | 'failed'
   reference: string | null
+  payout_method?: 'paystack_auto' | 'paystack_admin' | 'manual_bank' | null
+  transfer_reference?: string | null
+  paystack_transfer_code?: string | null
+  manual_receipt_note?: string | null
+  failure_reason?: string | null
   created_at: string
 }
 
@@ -935,16 +940,53 @@ export const Dashboard: React.FC = () => {
 
       if (payoutErr) throw payoutErr
       const res = data as { success: boolean; payout_id?: string; new_balance?: number; message?: string }
-      if (!res?.success) {
+      if (!res?.success || !res.payout_id) {
         throw new Error(res?.message || 'Failed to submit withdrawal request.')
       }
 
-      setPayoutSuccessMsg(`Withdrawal request for ₦${amt.toLocaleString()} submitted successfully. Our team will process it to your bank account.`)
+      let finalMessage = `Withdrawal request for ₦${amt.toLocaleString()} submitted! Our finance admins have been notified to process your bank transfer shortly.`
+
+      // Check if Automatic Paystack Payouts are enabled & within max limit
+      try {
+        const { data: sysSettings } = await supabase
+          .from('system_settings')
+          .select('auto_payout_enabled, auto_payout_max_amount')
+          .eq('id', 'global')
+          .maybeSingle()
+
+        const autoEnabled = sysSettings?.auto_payout_enabled === true
+        const maxAutoAmount = Number(sysSettings?.auto_payout_max_amount ?? 5000)
+
+        if (autoEnabled && amt <= maxAutoAmount) {
+          const { data: edgeData, error: edgeErr } = await supabase.functions.invoke(
+            'execute-paystack-payout',
+            {
+              body: { payout_id: res.payout_id, mode: 'paystack_auto' },
+            }
+          )
+
+          if (!edgeErr && edgeData?.success && edgeData?.status === 'completed') {
+            finalMessage = `🎉 Instant Paystack payout of ₦${amt.toLocaleString()} has been sent to your bank account!`
+          } else if (!edgeErr && edgeData?.success && edgeData?.status === 'processing') {
+            finalMessage = `⚡ Automatic Paystack transfer of ₦${amt.toLocaleString()} is processing to your bank account.`
+          } else if (edgeData?.failed_and_refunded) {
+            finalMessage = `Withdrawal could not be completed (${edgeData.message || 'Transfer error'}) and has been refunded to your wallet.`
+          } else {
+            // fallback_to_manual or transient edge function error
+            finalMessage = 'Withdrawal queued! Our finance admins have been notified to process your bank transfer shortly.'
+          }
+        }
+      } catch (autoErr) {
+        console.warn('Auto-payout trigger note (queued for admin):', autoErr)
+        finalMessage = 'Withdrawal queued! Our finance admins have been notified to process your bank transfer shortly.'
+      }
+
+      setPayoutSuccessMsg(finalMessage)
       fetchWalletAndMonetization(currentUser.id)
       setTimeout(() => {
         setShowPayoutModal(false)
         setPayoutSuccessMsg(null)
-      }, 3000)
+      }, 3500)
     } catch (err: unknown) {
       const e = err as Error
       setPayoutModalError(e.message || 'Failed to submit withdrawal request.')
@@ -2660,38 +2702,66 @@ export const Dashboard: React.FC = () => {
                     </div>
                   ) : (
                     <div className="divide-y divide-gray-100 max-h-72 overflow-y-auto">
-                      {payouts.map((p) => (
-                        <div key={p.id} className="py-3 flex items-center justify-between text-xs">
-                          <div>
-                            <div className="font-bold text-gray-900 font-mono">
-                              ₦{p.amount.toLocaleString()}
+                      {payouts.map((p) => {
+                        const statusLabel =
+                          p.status === 'completed'
+                            ? p.payout_method === 'paystack_auto'
+                              ? 'Completed — Auto Paystack'
+                              : p.payout_method === 'paystack_admin'
+                              ? 'Completed — Paystack'
+                              : 'Completed — Manual Bank Transfer'
+                            : p.status === 'processing'
+                            ? 'Processing via Paystack'
+                            : p.status === 'failed'
+                            ? 'Failed — Refunded to Wallet'
+                            : p.status === 'rejected'
+                            ? 'Rejected — Refunded to Wallet'
+                            : 'Pending Admin Transfer'
+
+                        const badgeClass =
+                          p.status === 'completed'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : p.status === 'processing'
+                            ? 'bg-blue-100 text-blue-800'
+                            : p.status === 'failed' || p.status === 'rejected'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-800'
+
+                        const refDisplay = p.manual_receipt_note || p.transfer_reference || p.reference
+
+                        return (
+                          <div key={p.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold text-gray-900 font-mono">
+                                ₦{p.amount.toLocaleString()}
+                              </div>
+                              <div className="text-[11px] text-gray-500 mt-0.5">
+                                {p.bank_name} ••••{p.account_number.slice(-4)}
+                              </div>
+                              <div className="text-[10px] text-gray-400 font-mono">
+                                {new Date(p.created_at).toLocaleDateString('en-GB', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  year: 'numeric',
+                                })}
+                                {refDisplay ? ` • Ref: ${refDisplay}` : ''}
+                              </div>
+                              {p.status === 'failed' && p.failure_reason && (
+                                <div className="text-[10px] text-rose-600 mt-0.5">
+                                  Reason: {p.failure_reason}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-[11px] text-gray-500 mt-0.5">
-                              {p.bank_name} ••••{p.account_number.slice(-4)}
-                            </div>
-                            <div className="text-[10px] text-gray-400 font-mono">
-                              {new Date(p.created_at).toLocaleDateString('en-GB', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })}
+                            <div className="shrink-0">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${badgeClass}`}
+                              >
+                                {statusLabel}
+                              </span>
                             </div>
                           </div>
-                          <div>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                p.status === 'completed'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : p.status === 'rejected'
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {p.status}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                        )
+                      })}
                     </div>
                   )}
                 </div>

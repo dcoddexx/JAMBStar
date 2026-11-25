@@ -40,6 +40,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   } | null>(null);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [hasUnreadNotices, setHasUnreadNotices] = useState<boolean>(false);
+  const [canProcessPayouts, setCanProcessPayouts] = useState<boolean>(false);
+  const [payoutAlertCount, setPayoutAlertCount] = useState<number>(0);
+  const [hasCriticalPayoutAlert, setHasCriticalPayoutAlert] = useState<boolean>(false);
 
   // Compare created_at of latest notice against candidate's last_read_notices timestamp
   const checkUnreadNotices = async (userId: string, userLastRead?: string | null) => {
@@ -138,11 +141,12 @@ export const Navbar: React.FC<NavbarProps> = ({
     avatar_url: string | null;
     gender: "male" | "female";
     last_read_notices: string | null;
+    can_process_payouts: boolean;
   }> => {
     try {
       const { data, error } = await supabase
         .from("profiles")
-        .select("role, full_name, avatar_url, gender, last_read_notices")
+        .select("role, full_name, avatar_url, gender, last_read_notices, can_process_payouts")
         .eq("id", userId)
         .maybeSingle();
 
@@ -154,6 +158,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           avatar_url: null,
           gender: "male",
           last_read_notices: null,
+          can_process_payouts: false,
         };
       }
 
@@ -163,6 +168,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         avatar_url: data?.avatar_url || null,
         gender: data?.gender === "female" ? "female" : "male",
         last_read_notices: data?.last_read_notices || null,
+        can_process_payouts: data?.can_process_payouts === true,
       };
     } catch {
       return {
@@ -171,9 +177,31 @@ export const Navbar: React.FC<NavbarProps> = ({
         avatar_url: null,
         gender: "male",
         last_read_notices: null,
+        can_process_payouts: false,
       };
     }
   };
+
+  const fetchPayoutAlerts = useCallback(async (uid: string) => {
+    try {
+      const { data, error } = await supabase
+        .from("admin_notifications")
+        .select("id, severity, type, read_by")
+        .eq("is_resolved", false);
+
+      if (!error && data) {
+        const unreadOrUnresolved = (data as { id: string; severity: string; type: string; read_by?: string[] }[]).filter(
+          (n) => !Array.isArray(n.read_by) || !n.read_by.includes(uid) || n.severity === "critical"
+        );
+        setPayoutAlertCount(unreadOrUnresolved.length);
+        setHasCriticalPayoutAlert(
+          unreadOrUnresolved.some((n) => n.severity === "critical" || n.type === "PAYOUT_LOW_BALANCE")
+        );
+      }
+    } catch (e) {
+      console.warn("Could not fetch admin payout alerts:", e);
+    }
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -189,16 +217,26 @@ export const Navbar: React.FC<NavbarProps> = ({
         const details = await fetchProfileDetails(session.user.id);
         if (isMounted) {
           setInternalRole(details.role);
+          setCanProcessPayouts(details.can_process_payouts);
           setProfileDetails({
             full_name: details.full_name,
             avatar_url: details.avatar_url,
             gender: details.gender,
           });
           checkUnreadNotices(session.user.id, details.last_read_notices);
+          if (details.role === "super_admin" || (details.role === "admin" && details.can_process_payouts)) {
+            fetchPayoutAlerts(session.user.id);
+          } else {
+            setPayoutAlertCount(0);
+            setHasCriticalPayoutAlert(false);
+          }
         }
       } else if (isMounted) {
         setInternalUser(null);
         setInternalRole(null);
+        setCanProcessPayouts(false);
+        setPayoutAlertCount(0);
+        setHasCriticalPayoutAlert(false);
         setProfileDetails(null);
         setUnreadCount(0);
         setHasUnreadNotices(false);
@@ -216,16 +254,26 @@ export const Navbar: React.FC<NavbarProps> = ({
         const details = await fetchProfileDetails(session.user.id);
         if (isMounted) {
           setInternalRole(details.role);
+          setCanProcessPayouts(details.can_process_payouts);
           setProfileDetails({
             full_name: details.full_name,
             avatar_url: details.avatar_url,
             gender: details.gender,
           });
           checkUnreadNotices(session.user.id, details.last_read_notices);
+          if (details.role === "super_admin" || (details.role === "admin" && details.can_process_payouts)) {
+            fetchPayoutAlerts(session.user.id);
+          } else {
+            setPayoutAlertCount(0);
+            setHasCriticalPayoutAlert(false);
+          }
         }
       } else if (isMounted) {
         setInternalUser(null);
         setInternalRole(null);
+        setCanProcessPayouts(false);
+        setPayoutAlertCount(0);
+        setHasCriticalPayoutAlert(false);
         setProfileDetails(null);
         setUnreadCount(0);
         setHasUnreadNotices(false);
@@ -241,12 +289,16 @@ export const Navbar: React.FC<NavbarProps> = ({
         fetchUnreadCount(session.user.id);
         const details = await fetchProfileDetails(session.user.id);
         if (isMounted) {
+          setCanProcessPayouts(details.can_process_payouts);
           setProfileDetails({
             full_name: details.full_name,
             avatar_url: details.avatar_url,
             gender: details.gender,
           });
           checkUnreadNotices(session.user.id, details.last_read_notices);
+          if (details.role === "super_admin" || (details.role === "admin" && details.can_process_payouts)) {
+            fetchPayoutAlerts(session.user.id);
+          }
         }
       }
     };
@@ -257,7 +309,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       subscription.unsubscribe();
       window.removeEventListener("focus", handleFocus);
     };
-  }, [isControlled]);
+  }, [isControlled, fetchPayoutAlerts]);
 
   // Dedicated real-time listener for incoming messages to refresh unread count & notices
   useEffect(() => {
@@ -287,12 +339,25 @@ export const Navbar: React.FC<NavbarProps> = ({
           setHasUnreadNotices(true);
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "admin_notifications",
+        },
+        () => {
+          if (normalizeRole(currentRole) === "super_admin" || (normalizeRole(currentRole) === "admin" && canProcessPayouts)) {
+            fetchPayoutAlerts(currentUser.id);
+          }
+        }
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentRole, canProcessPayouts, fetchPayoutAlerts]);
 
   // Click outside listener for avatar dropdown
   useEffect(() => {
@@ -347,6 +412,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   const hasAdminAccess = isUserAdmin(currentRole);
+  const isPayoutAuthorizedAdmin =
+    normalizeRole(currentRole) === "super_admin" ||
+    (normalizeRole(currentRole) === "admin" && canProcessPayouts);
 
   // Standard dashboard link is replaced by the dynamic User Avatar on the right
   const navLinks = [
@@ -396,8 +464,46 @@ export const Navbar: React.FC<NavbarProps> = ({
             ))}
           </nav>
 
-          {/* Right Header: Dynamic User Avatar & Account Dropdown or Sign In CTA */}
+          {/* Right Header: Admin Payout Alert Bell, Dynamic User Avatar & Account Dropdown or Sign In CTA */}
           <div className="flex items-center gap-2 sm:gap-3">
+            {currentUser && isPayoutAuthorizedAdmin && (
+              <Link
+                to="/admin?tab=monetization"
+                title={
+                  payoutAlertCount > 0
+                    ? hasCriticalPayoutAlert
+                      ? `${payoutAlertCount} critical payout alert(s) — action required`
+                      : `${payoutAlertCount} pending payout alert(s)`
+                    : "Admin Payout Alerts"
+                }
+                aria-label="Admin Payout Alerts"
+                className={`relative p-2 rounded-full border transition-all flex items-center justify-center ${
+                  hasCriticalPayoutAlert
+                    ? "bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100 animate-pulse"
+                    : payoutAlertCount > 0
+                    ? "bg-amber-50 border-amber-200 text-amber-600 hover:bg-amber-100"
+                    : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                }`}
+              >
+                <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                  />
+                </svg>
+                {payoutAlertCount > 0 && (
+                  <span
+                    className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full text-[10px] font-black text-white border-2 border-white shadow-xs ${
+                      hasCriticalPayoutAlert ? "bg-rose-600" : "bg-amber-500"
+                    }`}
+                  >
+                    {payoutAlertCount > 99 ? "99+" : payoutAlertCount}
+                  </span>
+                )}
+              </Link>
+            )}
             {currentUser ? (
               <div className="relative" ref={avatarDropdownRef}>
                 <button
