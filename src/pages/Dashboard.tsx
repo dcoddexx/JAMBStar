@@ -111,9 +111,11 @@ export interface WalletTransactionData {
   balance_after: number
   reference: string | null
   description: string
-  metadata: any
+  metadata: Record<string, unknown> | null
   created_at: string
 }
+
+export type RenderableReferral = ReferralWithCandidate | (ReferralData & { candidate_name?: string })
 
 type DashboardTab = 'cbt' | 'messages' | 'notices' | 'monetization'
 
@@ -626,11 +628,20 @@ export const Dashboard: React.FC = () => {
 
       // 3. Fetch transparent referrals with candidate names via get_my_referrals RPC
       const { data: refRpcData, error: refRpcErr } = await supabase
-        .rpc('get_my_referrals' as any)
+        .rpc('get_my_referrals')
 
       if (!refRpcErr && refRpcData) {
         setDetailedReferrals(refRpcData as ReferralWithCandidate[])
-        setReferrals(refRpcData as any)
+        setReferrals(
+          (refRpcData as ReferralWithCandidate[]).map((r: ReferralWithCandidate) => ({
+            id: r.id,
+            referrer_id: userId,
+            referred_id: r.referred_id,
+            reward_amount: r.reward_amount,
+            status: r.status as ReferralData['status'],
+            created_at: r.created_at,
+          }))
+        )
       } else {
         const { data: referralData } = await supabase
           .from('referrals')
@@ -672,7 +683,7 @@ export const Dashboard: React.FC = () => {
     if (!currentUser) return
     setAcceptingOffer(true)
     try {
-      const { data, error } = await supabase.rpc('accept_monetization_tier_offer' as any)
+      const { data, error } = await supabase.rpc('accept_monetization_tier_offer')
       if (error) throw error
       const res = data as { success: boolean; new_rate?: number; message?: string }
       if (res && res.success && res.new_rate) {
@@ -918,7 +929,7 @@ export const Dashboard: React.FC = () => {
     setRequestingPayout(true)
     setPayoutModalError(null)
     try {
-      const { data, error: payoutErr } = await supabase.rpc('request_affiliate_payout' as any, {
+      const { data, error: payoutErr } = await supabase.rpc('request_affiliate_payout', {
         p_amount: amt,
       })
 
@@ -951,37 +962,48 @@ export const Dashboard: React.FC = () => {
   }
 
   useEffect(() => {
-    fetchSubjects()
-    fetchCandidateDataAndHistory()
-    fetchNotices()
+    const timer = setTimeout(() => {
+      fetchSubjects()
+      fetchCandidateDataAndHistory()
+      fetchNotices()
+    }, 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Handle ?setup=true, ?upgradeNotice=topic_drill, and ?tab= triggers from Navbar or external links
   useEffect(() => {
-    if (searchParams.get('upgradeNotice') === 'topic_drill') {
-      setUpgradeReasonMessage(
-        'Topic Practice Drills are exclusive to Pro members. Upgrade to Pro for ₦1,000 to unlock targeted subject practice.'
-      )
-      setShowUpgradeModal(true)
-      const newParams = new URLSearchParams(searchParams)
-      newParams.delete('upgradeNotice')
-      setSearchParams(newParams, { replace: true })
-    }
-
-    if (searchParams.get('setup') === 'true') {
-      setShowPreExamModal(true)
-      const newParams = new URLSearchParams(searchParams)
-      newParams.delete('setup')
-      setSearchParams(newParams, { replace: true })
-    }
-
+    const upgradeNotice = searchParams.get('upgradeNotice')
+    const setup = searchParams.get('setup')
     const tabParam = searchParams.get('tab')
-    if (tabParam === 'messages') {
-      setActiveTab('messages')
-    } else if (tabParam === 'notices') {
-      setActiveTab('notices')
-    }
-  }, [searchParams])
+
+    const timer = setTimeout(() => {
+      if (upgradeNotice === 'topic_drill') {
+        setUpgradeReasonMessage(
+          'Topic Practice Drills are exclusive to Pro members. Upgrade to Pro for ₦1,000 to unlock targeted subject practice.'
+        )
+        setShowUpgradeModal(true)
+        const newParams = new URLSearchParams(searchParams)
+        newParams.delete('upgradeNotice')
+        setSearchParams(newParams, { replace: true })
+      }
+
+      if (setup === 'true') {
+        setShowPreExamModal(true)
+        const newParams = new URLSearchParams(searchParams)
+        newParams.delete('setup')
+        setSearchParams(newParams, { replace: true })
+      }
+
+      if (tabParam === 'messages') {
+        setActiveTab('messages')
+      } else if (tabParam === 'notices') {
+        setActiveTab('notices')
+      }
+    }, 0)
+
+    return () => clearTimeout(timer)
+  }, [searchParams, setSearchParams])
 
   // Auto-scroll chat thread to bottom on message update
   useEffect(() => {
@@ -994,8 +1016,11 @@ export const Dashboard: React.FC = () => {
   useEffect(() => {
     if (activeTab === 'notices') {
       const nowIso = new Date().toISOString()
-      setLastReadNotices(nowIso)
-      window.dispatchEvent(new Event('notices_read'))
+      const timer = setTimeout(() => {
+        setLastReadNotices(nowIso)
+        window.dispatchEvent(new Event('notices_read'))
+      }, 0)
+
       const markNoticesAsRead = async () => {
         try {
           const targetUserId = currentUser?.id || (await supabase.auth.getUser()).data.user?.id
@@ -1010,6 +1035,7 @@ export const Dashboard: React.FC = () => {
         }
       }
       markNoticesAsRead()
+      return () => clearTimeout(timer)
     }
   }, [activeTab, currentUser?.id])
 
@@ -1213,7 +1239,7 @@ export const Dashboard: React.FC = () => {
       }
       verifyAndUpgrade()
     }
-  }, [searchParams, currentUser?.id])
+  }, [searchParams, currentUser?.id, setSearchParams])
 
   // CBT Pre-Exam Launch Handlers
   const handleOpenPreExamSetup = () => {
@@ -1352,121 +1378,123 @@ export const Dashboard: React.FC = () => {
       )}
 
       {/* Dashboard Navigation Tabs */}
-      <div className="flex border-b border-gray-200 gap-2">
-        <button
-          onClick={() => {
-            setActiveTab('cbt')
-            setSearchParams({})
-          }}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'cbt'
-              ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
-              : 'border-transparent text-gray-500 hover:text-gray-900'
-          }`}
-        >
-          <span>🎯</span>
-          <span>CBT Drills & Performance</span>
-        </button>
+      <div className="border-b border-gray-200 max-w-full">
+        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto max-w-full pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 no-scrollbar touch-pan-x">
+          <button
+            onClick={() => {
+              setActiveTab('cbt')
+              setSearchParams({})
+            }}
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'cbt'
+                ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
+                : 'border-transparent text-gray-500 hover:text-gray-900'
+            }`}
+          >
+            <span>🎯</span>
+            <span>CBT Drills & Performance</span>
+          </button>
 
-        <button
-          onClick={() => {
-            setActiveTab('messages')
-            setSearchParams({ tab: 'messages' })
-            if (selectedTicket) {
-              setUnreadTicketIds((prev) => {
-                const next = new Set(prev)
-                next.delete(selectedTicket.id)
-                if (next.size === 0) setHasUnreadMessages(false)
-                return next
-              })
-            }
-          }}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'messages'
-              ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
-              : 'border-transparent text-gray-500 hover:text-gray-900'
-          }`}
-        >
-          <span className="relative inline-flex items-center">
-            <span>💬</span>
-            {hasUnreadMessages && (
-              <span className="absolute -top-1 -right-1.5 flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+          <button
+            onClick={() => {
+              setActiveTab('messages')
+              setSearchParams({ tab: 'messages' })
+              if (selectedTicket) {
+                setUnreadTicketIds((prev) => {
+                  const next = new Set(prev)
+                  next.delete(selectedTicket.id)
+                  if (next.size === 0) setHasUnreadMessages(false)
+                  return next
+                })
+              }
+            }}
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'messages'
+                ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
+                : 'border-transparent text-gray-500 hover:text-gray-900'
+            }`}
+          >
+            <span className="relative inline-flex items-center">
+              <span>💬</span>
+              {hasUnreadMessages && (
+                <span className="absolute -top-1 -right-1.5 flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+                </span>
+              )}
+            </span>
+            <span>Messages & Support</span>
+            {exactUnreadCount > 0 ? (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-rose-600 text-white shadow-xs animate-pulse">
+                {exactUnreadCount}
+              </span>
+            ) : openTicketsCount > 0 ? (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-amber-100 text-amber-800">
+                {openTicketsCount}
+              </span>
+            ) : (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-gray-100 text-gray-600">
+                0
               </span>
             )}
-          </span>
-          <span>Messages & Support</span>
-          {exactUnreadCount > 0 ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-rose-600 text-white shadow-xs animate-pulse">
-              {exactUnreadCount}
-            </span>
-          ) : openTicketsCount > 0 ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-amber-100 text-amber-800">
-              {openTicketsCount}
-            </span>
-          ) : (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-gray-100 text-gray-600">
-              0
-            </span>
-          )}
-        </button>
+          </button>
 
-        <button
-          onClick={handleSelectNoticesTab}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'notices'
-              ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
-              : 'border-transparent text-gray-500 hover:text-gray-900'
-          }`}
-        >
-          <span className="relative inline-flex items-center">
-            <span>📢</span>
-            {hasUnreadNotices && (
-              <span className="absolute -top-1 -right-1.5 flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+          <button
+            onClick={handleSelectNoticesTab}
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'notices'
+                ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
+                : 'border-transparent text-gray-500 hover:text-gray-900'
+            }`}
+          >
+            <span className="relative inline-flex items-center">
+              <span>📢</span>
+              {hasUnreadNotices && (
+                <span className="absolute -top-1 -right-1.5 flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+                </span>
+              )}
+            </span>
+            <span>Notices & Updates</span>
+            {hasUnreadNotices ? (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-rose-600 text-white shadow-xs animate-pulse">
+                New
               </span>
-            )}
-          </span>
-          <span>Notices & Updates</span>
-          {hasUnreadNotices ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-rose-600 text-white shadow-xs animate-pulse">
-              New
-            </span>
-          ) : notices.length > 0 ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-emerald-100 text-emerald-800">
-              {notices.length}
-            </span>
-          ) : null}
-        </button>
+            ) : notices.length > 0 ? (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-emerald-100 text-emerald-800">
+                {notices.length}
+              </span>
+            ) : null}
+          </button>
 
-        <button
-          onClick={() => {
-            setActiveTab('monetization')
-            setSearchParams({ tab: 'monetization' })
-            if (currentUser?.id && monetizationStatus === 'active') {
-              fetchWalletAndMonetization(currentUser.id)
-            }
-          }}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'monetization'
-              ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
-              : 'border-transparent text-gray-500 hover:text-gray-900'
-          }`}
-        >
-          <span>💼</span>
-          <span>Affiliate & Earnings</span>
-          {monetizationStatus === 'invited' ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-amber-400 text-slate-950 animate-pulse">
-              Invite!
-            </span>
-          ) : monetizationStatus === 'active' && wallet ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-emerald-100 text-emerald-800">
-              ₦{wallet.balance.toLocaleString()}
-            </span>
-          ) : null}
-        </button>
+          <button
+            onClick={() => {
+              setActiveTab('monetization')
+              setSearchParams({ tab: 'monetization' })
+              if (currentUser?.id && monetizationStatus === 'active') {
+                fetchWalletAndMonetization(currentUser.id)
+              }
+            }}
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'monetization'
+                ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
+                : 'border-transparent text-gray-500 hover:text-gray-900'
+            }`}
+          >
+            <span>💼</span>
+            <span>Affiliate & Earnings</span>
+            {monetizationStatus === 'invited' ? (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-amber-400 text-slate-950 animate-pulse">
+                Invite!
+              </span>
+            ) : monetizationStatus === 'active' && wallet ? (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-mono font-bold bg-emerald-100 text-emerald-800">
+                ₦{wallet.balance.toLocaleString()}
+              </span>
+            ) : null}
+          </button>
+        </div>
       </div>
 
       {/* ========================================================================= */}
@@ -2533,12 +2561,12 @@ export const Dashboard: React.FC = () => {
                     <label className="block text-xs font-bold uppercase text-gray-600">
                       Referral Link
                     </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <input
                         type="text"
                         readOnly
                         value={referralCode ? `${window.location.origin}/?ref=${referralCode}` : 'Generating...'}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 text-xs sm:text-sm font-mono"
+                        className="min-w-0 flex-1 px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 text-xs sm:text-sm font-mono truncate select-all"
                       />
                       <button
                         type="button"
@@ -2686,7 +2714,7 @@ export const Dashboard: React.FC = () => {
                     </div>
                   ) : (
                     <div className="divide-y divide-gray-100 max-h-72 overflow-y-auto">
-                      {(detailedReferrals.length > 0 ? detailedReferrals : referrals).map((r: any) => {
+                      {(detailedReferrals.length > 0 ? detailedReferrals : referrals).map((r: RenderableReferral) => {
                         const isCompleted = r.status === 'completed'
                         return (
                           <div key={r.id} className="py-3 flex items-center justify-between text-xs">
@@ -2750,7 +2778,7 @@ export const Dashboard: React.FC = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                    <table className="w-full min-w-[560px] text-left text-xs">
                       <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] font-bold tracking-wider border-b border-gray-200">
                         <tr>
                           <th className="py-2.5 px-3">Date</th>
@@ -2816,8 +2844,8 @@ export const Dashboard: React.FC = () => {
       {/* MODAL: NEW SUPPORT TICKET                                                 */}
       {/* ========================================================================= */}
       {showNewTicketModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-gray-200 mx-auto">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-gray-200 mx-auto">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <span className="text-xl">📝</span>
@@ -2951,8 +2979,8 @@ export const Dashboard: React.FC = () => {
 
       {/* Monetization Invitation & Onboarding Modal */}
       {showInviteModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-3xl w-[95%] sm:w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-8 space-y-6 shadow-2xl border border-gray-100 relative mx-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-[95%] sm:w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-8 space-y-6 shadow-2xl border border-gray-100 relative mx-auto">
             <button
               type="button"
               onClick={() => setShowInviteModal(false)}
@@ -3195,8 +3223,8 @@ export const Dashboard: React.FC = () => {
 
       {/* Payout Request Modal */}
       {showPayoutModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-3xl w-[95%] sm:w-full max-w-md max-h-[90vh] overflow-y-auto p-5 sm:p-8 space-y-5 shadow-2xl border border-gray-100 relative mx-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-[95%] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-8 space-y-5 shadow-2xl border border-gray-100 relative mx-auto">
             <button
               type="button"
               onClick={() => {

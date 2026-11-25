@@ -9,11 +9,9 @@ import {
   saveCBTSession,
   clearCBTSession,
   loadExamQuestions,
-  shuffleArray,
 } from '../services/questions'
 
 export type { Question, Subject }
-export { shuffleArray }
 
 interface SubjectScore {
   subjectId: string
@@ -592,12 +590,17 @@ export const Quiz: React.FC = () => {
     if (timeLeft <= 0) {
       clearCBTSession()
       if (isDemoMode) {
-        setShowDemoCompleteModal(true)
-        return
+        const modalTimer = setTimeout(() => {
+          setShowDemoCompleteModal(true)
+        }, 0)
+        return () => clearTimeout(modalTimer)
       }
       // Auto-submit when time expires
       if (!submitting && !submissionResult && !isSubmittingRef.current) {
-        handleFinalSubmit()
+        const submitTimer = setTimeout(() => {
+          handleFinalSubmit()
+        }, 0)
+        return () => clearTimeout(submitTimer)
       }
       return
     }
@@ -877,7 +880,7 @@ export const Quiz: React.FC = () => {
       </div>
 
       {/* Subject Tabs */}
-      <div className="flex overflow-x-auto pb-1 gap-2 no-scrollbar border-b border-gray-200">
+      <div className="flex flex-nowrap items-center overflow-x-auto pb-1 gap-2 no-scrollbar border-b border-gray-200 touch-pan-x -mx-3 px-3 sm:mx-0 sm:px-0 max-w-full">
         {subjects.map((subj) => {
           const isActive = activeSubjectId === subj.id
           const count = questionsBySubject[subj.id]?.length || 0
@@ -894,7 +897,7 @@ export const Quiz: React.FC = () => {
                   savedAtTimestamp: Date.now(),
                 })
               }}
-              className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all duration-150 flex items-center gap-1.5 cursor-pointer ${
+              className={`shrink-0 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all duration-150 flex items-center gap-1.5 cursor-pointer ${
                 isActive
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'bg-white text-gray-700 hover:bg-gray-100 border border-gray-200'
@@ -975,7 +978,7 @@ export const Quiz: React.FC = () => {
                       key={opt.key}
                       onClick={() => handleSelectOption(opt.key)}
                       disabled={reviewMode}
-                      className={`flex items-start text-left p-3.5 sm:p-4 rounded-lg border-2 transition-all cursor-pointer ${optionStyle}`}
+                      className={`flex items-start text-left p-3.5 sm:p-4 rounded-lg border-2 min-h-[44px] transition-all cursor-pointer ${optionStyle}`}
                     >
                       <span
                         className={`w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-xs font-bold mr-3 ${
@@ -986,7 +989,7 @@ export const Quiz: React.FC = () => {
                       >
                         {opt.key}
                       </span>
-                      <span className="mt-0.5 text-sm sm:text-base leading-snug">{opt.text}</span>
+                      <span className="mt-0.5 text-sm sm:text-base leading-snug break-words flex-1">{opt.text}</span>
                     </button>
                   )
                 })}
@@ -1205,8 +1208,8 @@ export const Quiz: React.FC = () => {
 
       {/* Result & Submission Modal */}
       {showResultModal && submissionResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-8 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-200 mx-auto">
             <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 text-3xl flex items-center justify-center mx-auto mb-4">
               🎓
             </div>
@@ -1300,8 +1303,8 @@ export const Quiz: React.FC = () => {
 
       {/* 10-Question Demo Completion & Gate Modal */}
       {showDemoCompleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-8 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-200 mx-auto">
             <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 text-3xl flex items-center justify-center mx-auto mb-4 shadow-xs">
               🎉
             </div>
@@ -1366,8 +1369,8 @@ export const Quiz: React.FC = () => {
 
       {/* Exit Exam Confirmation Modal */}
       {showExitConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-150 mx-auto">
             <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 text-2xl flex items-center justify-center mx-auto mb-4">
               ⚠️
             </div>
@@ -1403,8 +1406,8 @@ export const Quiz: React.FC = () => {
 
       {/* Submit Exam Confirmation Modal */}
       {showSubmitConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-150 mx-auto">
             <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 text-2xl flex items-center justify-center mx-auto mb-4">
               📋
             </div>

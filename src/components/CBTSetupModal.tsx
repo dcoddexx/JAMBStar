@@ -82,36 +82,40 @@ export const CBTSetupModal: React.FC<CBTSetupModalProps> = ({
   // Initialize subjects and modes
   useEffect(() => {
     if (isOpen) {
-      if (initialMode) {
-        setActiveTab(initialMode)
-      }
-
-      if (subjects.length > 0) {
-        if (!drillSubjectId) {
-          setDrillSubjectId(subjects[0].id)
+      const initTimer = setTimeout(() => {
+        if (initialMode) {
+          setActiveTab(initialMode)
         }
 
-        const englishSubject = subjects.find(isEnglishOrCompulsory)
-        const englishId = englishSubject?.id
+        if (subjects.length > 0) {
+          if (!drillSubjectId) {
+            setDrillSubjectId(subjects[0].id)
+          }
 
-        if (initialSelectedSubjectIds.length > 0) {
-          const combined = new Set(initialSelectedSubjectIds)
-          if (englishId) combined.add(englishId)
-          setSelectedSubjectIds(Array.from(combined).slice(0, 4))
-        } else {
-          const compulsoryIds = subjects.filter(isEnglishOrCompulsory).map((s) => s.id)
-          const electiveIds = subjects
-            .filter((s) => !isEnglishOrCompulsory(s))
-            .slice(0, Math.max(0, 4 - compulsoryIds.length))
-            .map((s) => s.id)
-          setSelectedSubjectIds([...compulsoryIds, ...electiveIds])
+          const englishSubject = subjects.find(isEnglishOrCompulsory)
+          const englishId = englishSubject?.id
+
+          if (initialSelectedSubjectIds.length > 0) {
+            const combined = new Set(initialSelectedSubjectIds)
+            if (englishId) combined.add(englishId)
+            setSelectedSubjectIds(Array.from(combined).slice(0, 4))
+          } else {
+            const compulsoryIds = subjects.filter(isEnglishOrCompulsory).map((s) => s.id)
+            const electiveIds = subjects
+              .filter((s) => !isEnglishOrCompulsory(s))
+              .slice(0, Math.max(0, 4 - compulsoryIds.length))
+              .map((s) => s.id)
+            setSelectedSubjectIds([...compulsoryIds, ...electiveIds])
+          }
         }
-      }
 
-      setDurationMinutes(userTier === 'pro' ? durationMinutes : 120)
-      setLockNotice(null)
+        setDurationMinutes((prev) => (userTier === 'pro' ? prev : 120))
+        setLockNotice(null)
+      }, 0)
+
+      return () => clearTimeout(initTimer)
     }
-  }, [isOpen, initialSelectedSubjectIds, initialMode, subjects, userTier])
+  }, [isOpen, initialSelectedSubjectIds, initialMode, subjects, userTier, drillSubjectId])
 
   // Fetch syllabus topics dynamically when drill subject changes
   useEffect(() => {
@@ -268,7 +272,7 @@ export const CBTSetupModal: React.FC<CBTSetupModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-      <div className="relative bg-white rounded-3xl w-[95%] sm:w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] mx-auto">
+      <div className="relative bg-white rounded-3xl w-[95%] sm:w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh] mx-auto">
         {/* Modal Top Header */}
         <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 px-6 py-5 text-white shrink-0 relative">
           <button
@@ -509,7 +513,7 @@ export const CBTSetupModal: React.FC<CBTSetupModalProps> = ({
                 </div>
 
                 {/* Quick Preset Buttons */}
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
                   {PRESET_DURATIONS.map((preset) => {
                     const isSelected = (isPro ? durationMinutes : 120) === preset.minutes
                     const isLocked = !isPro && preset.minutes !== 120

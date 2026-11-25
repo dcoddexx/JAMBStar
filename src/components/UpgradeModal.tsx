@@ -24,12 +24,15 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [isProcessing, setIsProcessing] = useState<boolean>(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [paymentReference] = useState<string>(
+    () => `JAMBSTAR_PRO_${user?.id ? user.id.slice(0, 8) : 'GUEST'}_${Date.now()}`
+  )
 
   // Paystack configuration
   const paystackPublicKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY || ''
 
   const paystackConfig = {
-    reference: `JAMBSTAR_PRO_${user?.id ? user.id.slice(0, 8) : 'GUEST'}_${Date.now()}`,
+    reference: paymentReference,
     email: user?.email || 'candidate@jambstar.com',
     amount: 100000, // ₦1,000 in kobo
     publicKey: paystackPublicKey,
@@ -85,11 +88,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           'Edge function verification note, checking atomic RPC:',
           edgeError?.message
         )
-        const { error: rpcError } = await supabase.rpc('process_verified_pro_upgrade' as any, {
+        const { error: rpcError } = await supabase.rpc('process_verified_pro_upgrade', {
           p_user_id: user.id,
-          p_reference: paymentRef?.reference || `REF_${Date.now()}`,
+          p_reference: paymentRef?.reference || paymentReference,
           p_amount: 1000.0,
-          p_gateway_response: paymentRef,
+          p_gateway_response: paymentRef ? { reference: paymentRef.reference } : undefined,
         })
         if (rpcError) {
           throw new Error(rpcError.message || edgeError?.message || 'Payment verification failed.')
@@ -124,7 +127,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
     try {
       initializePayment({
-        onSuccess: (ref: any) => {
+        onSuccess: (ref: { reference: string }) => {
           handlePaymentSuccess(ref)
         },
         onClose: () => {
@@ -143,8 +146,8 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative bg-white rounded-3xl w-[95%] sm:w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col mx-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
+      <div className="relative bg-white rounded-3xl w-[95%] sm:w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden max-h-[90dvh] flex flex-col mx-auto">
         {/* Header Ribbon / Banner */}
         <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 px-5 sm:px-6 py-5 sm:py-6 text-white relative shrink-0">
           <button

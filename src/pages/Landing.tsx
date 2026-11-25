@@ -68,18 +68,17 @@ export const Landing: React.FC = () => {
 
     setReferralValidation((prev) => ({ ...prev, isValidating: true, error: null }));
     try {
-      const { data, error } = await supabase.rpc("validate_referral_code" as any, {
+      const { data, error } = await supabase.rpc("validate_referral_code", {
         p_code: clean,
       });
 
       if (error) throw error;
 
-      const res = data as { valid: boolean; referrer_name: string | null } | null;
-      if (res && res.valid) {
+      if (data && data.valid) {
         setReferralValidation({
           isValidating: false,
           isValid: true,
-          referrerName: res.referrer_name || "Affiliate",
+          referrerName: data.referrer_name || "Affiliate",
           error: null,
         });
         return true;
@@ -134,46 +133,52 @@ export const Landing: React.FC = () => {
   // Sync mode with URL search parameters (e.g., /?auth=signup from route guards)
   useEffect(() => {
     const authParam = searchParams.get("auth");
-    if (authParam === "signup") {
-      setMode("signup");
-      setErrorMessage(null);
-    } else if (authParam === "signin" || authParam === "login") {
-      setMode("signin");
-      setErrorMessage(null);
-    } else if (authParam === "forgot" || authParam === "forgot_password") {
-      setMode("forgot_password");
-      setErrorMessage(null);
-    }
+    const timer = setTimeout(() => {
+      if (authParam === "signup") {
+        setMode("signup");
+        setErrorMessage(null);
+      } else if (authParam === "signin" || authParam === "login") {
+        setMode("signin");
+        setErrorMessage(null);
+      } else if (authParam === "forgot" || authParam === "forgot_password") {
+        setMode("forgot_password");
+        setErrorMessage(null);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [searchParams]);
 
   // Inspect URL referral parameter (?ref=... or ?referral=...) and persistent localStorage
   useEffect(() => {
     const rawRef = searchParams.get("ref") || searchParams.get("referral");
-    if (rawRef && rawRef.trim()) {
-      const cleanRef = rawRef.trim().toUpperCase();
-      try {
-        localStorage.setItem("jambstar_referral_code", cleanRef);
-      } catch (e) {
-        console.warn("localStorage write error:", e);
-      }
-      setReferralMode("code");
-      setReferralCodeInput(cleanRef);
-      setReferralFromUrl(true);
-      setMode("signup");
-      validateCode(cleanRef);
-    } else {
-      try {
-        const stored = localStorage.getItem("jambstar_referral_code");
-        if (stored && stored.trim()) {
-          const cleanRef = stored.trim().toUpperCase();
-          setReferralMode("code");
-          setReferralCodeInput(cleanRef);
-          validateCode(cleanRef);
+    const timer = setTimeout(() => {
+      if (rawRef && rawRef.trim()) {
+        const cleanRef = rawRef.trim().toUpperCase();
+        try {
+          localStorage.setItem("jambstar_referral_code", cleanRef);
+        } catch (e) {
+          console.warn("localStorage write error:", e);
         }
-      } catch (e) {
-        console.warn("localStorage read error:", e);
+        setReferralMode("code");
+        setReferralCodeInput(cleanRef);
+        setReferralFromUrl(true);
+        setMode("signup");
+        void validateCode(cleanRef);
+      } else {
+        try {
+          const stored = localStorage.getItem("jambstar_referral_code");
+          if (stored && stored.trim()) {
+            const cleanRef = stored.trim().toUpperCase();
+            setReferralMode("code");
+            setReferralCodeInput(cleanRef);
+            void validateCode(cleanRef);
+          }
+        } catch (e) {
+          console.warn("localStorage read error:", e);
+        }
       }
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [searchParams, validateCode]);
 
   // Check active Supabase session
@@ -268,7 +273,7 @@ export const Landing: React.FC = () => {
           redirectTo: `${window.location.origin}/reset-password`,
         });
         if (error) throw error;
-        await supabase.rpc("log_auth_event" as any, {
+        await supabase.rpc("log_auth_event", {
           p_event_type: "PASSWORD_RESET_REQUESTED",
           p_email: email.trim(),
           p_user_agent: navigator.userAgent,
@@ -329,7 +334,7 @@ export const Landing: React.FC = () => {
 
         if (error) {
           // Log failed login event for telemetry and suspicious burst detection
-          await supabase.rpc("log_auth_event" as any, {
+          await supabase.rpc("log_auth_event", {
             p_event_type: "LOGIN_FAILED",
             p_email: email.trim(),
             p_user_agent: navigator.userAgent,
@@ -366,7 +371,7 @@ export const Landing: React.FC = () => {
           }
 
           // Telemetry for successful authentication
-          await supabase.rpc("log_auth_event" as any, {
+          await supabase.rpc("log_auth_event", {
             p_event_type: "LOGIN_SUCCESS",
             p_email: email.trim(),
             p_user_agent: navigator.userAgent,
@@ -399,7 +404,9 @@ export const Landing: React.FC = () => {
 
         try {
           localStorage.removeItem("jambstar_referral_code");
-        } catch {}
+        } catch {
+          // ignore storage removal errors
+        }
 
         if (data.session) {
           // Automatic login upon registration
@@ -444,7 +451,7 @@ export const Landing: React.FC = () => {
       });
       if (verifyErr) throw verifyErr;
 
-      await supabase.rpc("log_auth_event" as any, {
+      await supabase.rpc("log_auth_event", {
         p_event_type: "MFA_VERIFIED",
         p_email: email.trim(),
         p_user_agent: navigator.userAgent,
@@ -453,7 +460,7 @@ export const Landing: React.FC = () => {
       navigate("/dashboard");
     } catch (err: unknown) {
       const e = err as Error;
-      await supabase.rpc("log_auth_event" as any, {
+      await supabase.rpc("log_auth_event", {
         p_event_type: "MFA_CHALLENGE_FAILED",
         p_email: email.trim(),
         p_user_agent: navigator.userAgent,
@@ -772,7 +779,7 @@ export const Landing: React.FC = () => {
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="e.g. Chinelo Okonkwo"
-                        className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
                       />
                     </div>
 
@@ -931,7 +938,7 @@ export const Landing: React.FC = () => {
                                 }
                               }}
                               placeholder="e.g. JAMB-STAR-ABCD"
-                              className={`w-full px-3.5 py-2.5 rounded-lg border text-sm font-mono focus:outline-none transition-colors ${
+                              className={`w-full px-3.5 py-2.5 rounded-lg border text-base sm:text-sm font-mono focus:outline-none transition-colors ${
                                 referralValidation.isValid === true
                                   ? "border-emerald-500 bg-emerald-50/30 text-emerald-950 focus:ring-2 focus:ring-emerald-500"
                                   : referralValidation.isValid === false
@@ -985,7 +992,7 @@ export const Landing: React.FC = () => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="student@example.com"
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
                   />
                 </div>
 
@@ -1005,7 +1012,7 @@ export const Landing: React.FC = () => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
+                        className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-colors"
                       />
                       <button
                         type="button"

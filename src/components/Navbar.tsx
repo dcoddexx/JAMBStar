@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { UserAvatar } from "./UserAvatar";
+import { normalizeRole, isUserAdmin } from "../lib/roles";
 
 export interface NavbarUser {
   id: string;
@@ -16,25 +17,6 @@ export interface NavbarProps {
   role?: "student" | "admin" | "super_admin" | null;
   onSignOut?: () => Promise<void> | void;
 }
-
-// -----------------------------------------------------------------------------
-// Role Normalization Helpers: handle 'admin', 'super_admin', 'superadmin' case-insensitively
-// -----------------------------------------------------------------------------
-export const normalizeRole = (
-  rawRole: string | null | undefined
-): "student" | "admin" | "super_admin" => {
-  if (!rawRole) return "student";
-  const clean = rawRole.toLowerCase().trim().replace(/[\s_-]/g, "");
-  if (clean === "superadmin") return "super_admin";
-  if (clean === "admin") return "admin";
-  return "student";
-};
-
-export const isUserAdmin = (rawRole: string | null | undefined): boolean => {
-  if (!rawRole) return false;
-  const clean = rawRole.toLowerCase().trim().replace(/[\s_-]/g, "");
-  return clean === "admin" || clean === "superadmin";
-};
 
 export const Navbar: React.FC<NavbarProps> = ({
   user: propUser,
@@ -58,26 +40,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   } | null>(null);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [hasUnreadNotices, setHasUnreadNotices] = useState<boolean>(false);
-
-  // Clear notice board badge and sync with database
-  const handleClearNotices = async () => {
-    setHasUnreadNotices(false);
-    setAvatarDropdownOpen(false);
-    setMobileMenuOpen(false);
-    window.dispatchEvent(new Event("notices_read"));
-
-    try {
-      const targetUserId = currentUser?.id || (await supabase.auth.getUser()).data.user?.id;
-      if (targetUserId) {
-        await supabase
-          .from("profiles")
-          .update({ last_read_notices: new Date().toISOString() })
-          .eq("id", targetUserId);
-      }
-    } catch (err) {
-      console.warn("Could not update last_read_notices in navbar:", err);
-    }
-  };
 
   // Compare created_at of latest notice against candidate's last_read_notices timestamp
   const checkUnreadNotices = async (userId: string, userLastRead?: string | null) => {
@@ -128,6 +90,26 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isControlled = propUser !== undefined;
   const currentUser = isControlled ? propUser : internalUser;
   const currentRole = isControlled ? propRole : internalRole;
+
+  // Clear notice board badge and sync with database
+  const handleClearNotices = useCallback(async () => {
+    setHasUnreadNotices(false);
+    setAvatarDropdownOpen(false);
+    setMobileMenuOpen(false);
+    window.dispatchEvent(new Event("notices_read"));
+
+    try {
+      const targetUserId = currentUser?.id || (await supabase.auth.getUser()).data.user?.id;
+      if (targetUserId) {
+        await supabase
+          .from("profiles")
+          .update({ last_read_notices: new Date().toISOString() })
+          .eq("id", targetUserId);
+      }
+    } catch (err) {
+      console.warn("Could not update last_read_notices in navbar:", err);
+    }
+  }, [currentUser]);
 
   // Exact unread message count for active user (support tickets)
   const fetchUnreadCount = async (userId: string) => {
@@ -344,10 +326,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (location.pathname === "/dashboard" && params.get("tab") === "notices") {
-      setHasUnreadNotices(false);
-      handleClearNotices();
+      const timer = setTimeout(() => {
+        void handleClearNotices();
+      }, 0);
+      return () => clearTimeout(timer);
     }
-  }, [location.pathname, location.search]);
+  }, [location.pathname, location.search, handleClearNotices]);
 
   const handleSignOut = async () => {
     if (propOnSignOut) {
@@ -580,7 +564,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="sm:hidden inline-flex items-center justify-center p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+              className="sm:hidden inline-flex items-center justify-center p-2.5 min-h-[44px] min-w-[44px] rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
               aria-expanded={mobileMenuOpen}
               aria-label="Toggle navigation menu"
             >
@@ -601,7 +585,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Dropdown Menu */}
       {mobileMenuOpen && (
-        <div className="sm:hidden border-t border-slate-200 bg-white px-4 pt-2 pb-4 space-y-2 shadow-lg">
+        <div className="sm:hidden border-t border-slate-200 bg-white px-4 pt-2 pb-4 space-y-2 shadow-lg max-h-[calc(100dvh-4.5rem)] overflow-y-auto">
           {currentUser && (
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3 mb-2">
               <UserAvatar

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 export interface ExamTip {
@@ -112,6 +112,22 @@ export const AnimatedExamTip: React.FC<AnimatedExamTipProps> = ({
   const [isPaused, setIsPaused] = useState<boolean>(false)
   const [animating, setAnimating] = useState<boolean>(false)
 
+  const handleNext = useCallback(() => {
+    setAnimating(true)
+    setTimeout(() => {
+      setCurrentIndex((prev) => (prev + 1) % EXAM_TIPS.length)
+      setAnimating(false)
+    }, 150)
+  }, [])
+
+  const handlePrev = useCallback(() => {
+    setAnimating(true)
+    setTimeout(() => {
+      setCurrentIndex((prev) => (prev - 1 + EXAM_TIPS.length) % EXAM_TIPS.length)
+      setAnimating(false)
+    }, 150)
+  }, [])
+
   // Auto-cycle through tips every 6 seconds unless candidate is hovering/interacting
   useEffect(() => {
     if (isPaused) return
@@ -121,23 +137,7 @@ export const AnimatedExamTip: React.FC<AnimatedExamTipProps> = ({
     }, 6000)
 
     return () => clearInterval(interval)
-  }, [currentIndex, isPaused])
-
-  const handleNext = () => {
-    setAnimating(true)
-    setTimeout(() => {
-      setCurrentIndex((prev) => (prev + 1) % EXAM_TIPS.length)
-      setAnimating(false)
-    }, 150)
-  }
-
-  const handlePrev = () => {
-    setAnimating(true)
-    setTimeout(() => {
-      setCurrentIndex((prev) => (prev - 1 + EXAM_TIPS.length) % EXAM_TIPS.length)
-      setAnimating(false)
-    }, 150)
-  }
+  }, [handleNext, isPaused])
 
   const currentTip = EXAM_TIPS[currentIndex]
 

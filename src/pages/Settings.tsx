@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { UserAvatar } from '../components/UserAvatar'
@@ -7,9 +7,12 @@ import {
   resolvePaystackAccount,
   checkBankDetailsCooldown
 } from '../services/monetization'
+import type { Database } from '../types/database'
 
 type AcademicTrack = 'Science' | 'Arts' | 'Commercial'
 type Gender = 'male' | 'female'
+type AuthAuditLogRow = Database['public']['Tables']['auth_audit_logs']['Row']
+type TotpFactor = NonNullable<NonNullable<Awaited<ReturnType<typeof supabase.auth.mfa.listFactors>>['data']>['totp']>[number]
 
 export const Settings: React.FC = () => {
   const navigate = useNavigate()
@@ -44,7 +47,7 @@ export const Settings: React.FC = () => {
   const [copiedCode, setCopiedCode] = useState<boolean>(false)
 
   // 2FA Multi-Factor Authentication State
-  const [mfaFactors, setMfaFactors] = useState<any[]>([])
+  const [mfaFactors, setMfaFactors] = useState<TotpFactor[]>([])
   const [enrollingMfa, setEnrollingMfa] = useState<boolean>(false)
   const [enrollData, setEnrollData] = useState<{ id: string; qr_code: string; secret: string } | null>(null)
   const [verifyMfaCode, setVerifyMfaCode] = useState<string>('')
@@ -53,11 +56,42 @@ export const Settings: React.FC = () => {
   const [copiedSecret, setCopiedSecret] = useState<boolean>(false)
 
   // Recent Authentication Activity Logs State
-  const [userAuthLogs, setUserAuthLogs] = useState<any[]>([])
+  const [userAuthLogs, setUserAuthLogs] = useState<AuthAuditLogRow[]>([])
   const [loadingAuthLogs, setLoadingAuthLogs] = useState<boolean>(false)
 
   // Compute 7-day bank edit cooldown
   const bankCooldown = checkBankDetailsCooldown(bankDetailsUpdatedAt)
+
+  const loadMfaFactors = useCallback(async () => {
+    try {
+      const { data, error } = await supabase.auth.mfa.listFactors()
+      if (!error && data?.totp) {
+        setMfaFactors(data.totp.filter(f => f.status === 'verified'))
+      }
+    } catch (err) {
+      console.warn('MFA factors loading error:', err)
+    }
+  }, [])
+
+  const loadAuthLogs = useCallback(async (uid: string) => {
+    setLoadingAuthLogs(true)
+    try {
+      const { data, error } = await supabase
+        .from('auth_audit_logs')
+        .select('*')
+        .eq('user_id', uid)
+        .order('created_at', { ascending: false })
+        .limit(5)
+
+      if (!error && data) {
+        setUserAuthLogs(data)
+      }
+    } catch (err) {
+      console.warn('Auth logs loading error:', err)
+    } finally {
+      setLoadingAuthLogs(false)
+    }
+  }, [])
 
   useEffect(() => {
     const loadProfile = async () => {
@@ -91,7 +125,7 @@ export const Settings: React.FC = () => {
           if (profile.role) setRole(profile.role)
           if (profile.monetization_status) setMonetizationStatus(profile.monetization_status)
           if (profile.referral_code) setReferralCode(profile.referral_code)
-          if ((profile as any).current_reward_rate) setCurrentRewardRate(Number((profile as any).current_reward_rate) || 250)
+          if (profile.current_reward_rate) setCurrentRewardRate(Number(profile.current_reward_rate) || 250)
           if (profile.bank_name) setBankName(profile.bank_name)
           if (profile.bank_code) setBankCode(profile.bank_code)
           if (profile.account_number) setAccountNumber(profile.account_number)
@@ -112,7 +146,7 @@ export const Settings: React.FC = () => {
     }
 
     loadProfile()
-  }, [navigate])
+  }, [navigate, loadMfaFactors, loadAuthLogs])
 
   // Profile Picture Upload Handler
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -374,37 +408,6 @@ export const Settings: React.FC = () => {
     setTimeout(() => setCopiedCode(false), 2500)
   }
 
-  const loadMfaFactors = async () => {
-    try {
-      const { data, error } = await supabase.auth.mfa.listFactors()
-      if (!error && data?.totp) {
-        setMfaFactors(data.totp.filter(f => f.status === 'verified'))
-      }
-    } catch (err) {
-      console.warn('MFA factors loading error:', err)
-    }
-  }
-
-  const loadAuthLogs = async (uid: string) => {
-    setLoadingAuthLogs(true)
-    try {
-      const { data, error } = await supabase
-        .from('auth_audit_logs')
-        .select('*')
-        .eq('user_id', uid)
-        .order('created_at', { ascending: false })
-        .limit(5)
-
-      if (!error && data) {
-        setUserAuthLogs(data)
-      }
-    } catch (err) {
-      console.warn('Auth logs loading error:', err)
-    } finally {
-      setLoadingAuthLogs(false)
-    }
-  }
-
   const handleStartMfaEnroll = async () => {
     setMfaMsg(null)
     setMfaActionLoading(true)
@@ -452,7 +455,7 @@ export const Settings: React.FC = () => {
       })
       if (verifyErr) throw verifyErr
 
-      await supabase.rpc('log_auth_event' as any, {
+      await supabase.rpc('log_auth_event', {
         p_event_type: 'MFA_ENROLLED',
         p_email: email,
         p_user_agent: navigator.userAgent,
@@ -485,7 +488,7 @@ export const Settings: React.FC = () => {
       })
       if (error) throw error
 
-      await supabase.rpc('log_auth_event' as any, {
+      await supabase.rpc('log_auth_event', {
         p_event_type: 'MFA_UNENROLLED',
         p_email: email,
         p_user_agent: navigator.userAgent,
@@ -698,7 +701,7 @@ export const Settings: React.FC = () => {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Amina Bello"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
               />
             </div>
 
@@ -977,7 +980,7 @@ export const Settings: React.FC = () => {
               <select
                 value={bankCode}
                 onChange={(e) => handleBankSelect(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 bg-white"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 bg-white"
               >
                 <option value="">Select your Nigerian Bank</option>
                 {NIGERIAN_BANKS.map((b) => (
@@ -991,7 +994,7 @@ export const Settings: React.FC = () => {
                 type="text"
                 disabled
                 value={bankName || 'Not configured'}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 text-xs sm:text-sm cursor-not-allowed"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 text-base sm:text-sm cursor-not-allowed"
               />
             )}
           </div>
@@ -1009,7 +1012,7 @@ export const Settings: React.FC = () => {
                   value={accountNumber}
                   onChange={(e) => handleAccountNumberChange(e.target.value)}
                   placeholder="e.g. 0123456789"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-base sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                 />
                 {resolvingBank && (
                   <div className="absolute right-3 top-2.5 text-xs text-gray-400 flex items-center gap-1.5">
@@ -1023,7 +1026,7 @@ export const Settings: React.FC = () => {
                 type="text"
                 disabled
                 value={accountNumber ? `••••${accountNumber.slice(-4)}` : 'Not configured'}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 text-xs sm:text-sm font-mono cursor-not-allowed"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 text-base sm:text-sm font-mono cursor-not-allowed"
               />
             )}
           </div>
@@ -1315,7 +1318,7 @@ export const Settings: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[500px] text-left text-xs">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[10px]">
                   <tr>
                     <th className="py-2.5 px-3">Date & Time</th>

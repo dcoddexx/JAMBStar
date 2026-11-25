@@ -21,8 +21,8 @@ export const MaintenanceScreen: React.FC<MaintenanceScreenProps> = ({
   // Live countdown timer toward scheduled auto-off
   useEffect(() => {
     if (!settings?.maintenance_auto_off_at) {
-      setTimeLeftString(null)
-      return
+      const resetTimer = setTimeout(() => setTimeLeftString(null), 0)
+      return () => clearTimeout(resetTimer)
     }
 
     const calculateRemaining = () => {

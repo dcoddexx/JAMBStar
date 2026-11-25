@@ -60,7 +60,7 @@ export const ResetPassword: React.FC = () => {
             setVerifyingSession(false);
           }
         }
-      } catch (err) {
+      } catch {
         if (mounted) {
           setVerifyingSession(false);
         }

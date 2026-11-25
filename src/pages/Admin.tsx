@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import {
   fetchSystemSettings,
@@ -6,6 +6,15 @@ import {
   isoToLocalInputValue,
   type SystemSettings,
 } from '../services/systemSettings'
+import type { Database } from '../types/database'
+
+type SystemAuditLogRow = Database['public']['Tables']['system_audit_logs']['Row']
+type AuthAuditLogRow = Database['public']['Tables']['auth_audit_logs']['Row']
+type PayoutRow = Database['public']['Tables']['payouts']['Row']
+type WalletRow = Database['public']['Tables']['wallets']['Row']
+type ReferralRow = Database['public']['Tables']['referrals']['Row']
+type MonetizationAuditLogRow = Database['public']['Tables']['monetization_audit_logs']['Row']
+type WalletTransactionRow = Database['public']['Tables']['wallet_transactions']['Row']
 
 export interface Profile {
   id: string
@@ -160,8 +169,8 @@ export const Admin: React.FC = () => {
   const [loadingUser, setLoadingUser] = useState<boolean>(true)
 
   // Security & Audit Tab State
-  const [systemAuditLogs, setSystemAuditLogs] = useState<any[]>([])
-  const [authAuditLogs, setAuthAuditLogs] = useState<any[]>([])
+  const [systemAuditLogs, setSystemAuditLogs] = useState<SystemAuditLogRow[]>([])
+  const [authAuditLogs, setAuthAuditLogs] = useState<AuthAuditLogRow[]>([])
   const [loadingSecurityAudit, setLoadingSecurityAudit] = useState<boolean>(false)
   const [systemAuditFilter, setSystemAuditFilter] = useState<string>('ALL')
   const [systemAuditSearch, setSystemAuditSearch] = useState<string>('')
@@ -171,11 +180,11 @@ export const Admin: React.FC = () => {
   const [suspiciousLoginCount, setSuspiciousLoginCount] = useState<number>(0)
 
   // Monetization Tab State
-  const [adminPayouts, setAdminPayouts] = useState<any[]>([])
-  const [adminWallets, setAdminWallets] = useState<any[]>([])
-  const [adminReferrals, setAdminReferrals] = useState<any[]>([])
-  const [adminAuditLogs, setAdminAuditLogs] = useState<any[]>([])
-  const [adminTransactions, setAdminTransactions] = useState<any[]>([])
+  const [adminPayouts, setAdminPayouts] = useState<PayoutRow[]>([])
+  const [adminWallets, setAdminWallets] = useState<WalletRow[]>([])
+  const [adminReferrals, setAdminReferrals] = useState<ReferralRow[]>([])
+  const [adminAuditLogs, setAdminAuditLogs] = useState<MonetizationAuditLogRow[]>([])
+  const [adminTransactions, setAdminTransactions] = useState<WalletTransactionRow[]>([])
   const [auditEventFilter, setAuditEventFilter] = useState<string>('all')
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState<string>('all')
   const [loadingAdminMonetization, setLoadingAdminMonetization] = useState<boolean>(false)
@@ -909,20 +918,39 @@ export const Admin: React.FC = () => {
     }
   }
 
+  const fetchMaintenanceData = async () => {
+    setLoadingMaintenance(true)
+    try {
+      const s = await fetchSystemSettings()
+      setMaintenanceSettings(s)
+    } catch (err) {
+      console.warn('Failed to load maintenance settings:', err)
+    } finally {
+      setLoadingMaintenance(false)
+    }
+  }
+
   useEffect(() => {
-    fetchCurrentUser()
-    fetchProfiles()
-    fetchSubjects()
-    fetchTopics()
-    fetchSupportTickets()
-    fetchNotices()
-    fetchMaintenanceData()
+    const timer = setTimeout(() => {
+      fetchCurrentUser()
+      fetchProfiles()
+      fetchSubjects()
+      fetchTopics()
+      fetchSupportTickets()
+      fetchNotices()
+      fetchMaintenanceData()
+    }, 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     if (selectedSubjectId) {
-      fetchQuestions(selectedSubjectId)
-      setCurrentPage(1)
+      const timer = setTimeout(() => {
+        fetchQuestions(selectedSubjectId)
+        setCurrentPage(1)
+      }, 0)
+      return () => clearTimeout(timer)
     }
   }, [selectedSubjectId])
 
@@ -1094,7 +1122,7 @@ export const Admin: React.FC = () => {
       if (referralsData) setAdminReferrals(referralsData)
 
       const { data: logsData } = await supabase
-        .from('monetization_audit_logs' as any)
+        .from('monetization_audit_logs')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100)
@@ -1102,7 +1130,7 @@ export const Admin: React.FC = () => {
       if (logsData) setAdminAuditLogs(logsData)
 
       const { data: txData } = await supabase
-        .from('wallet_transactions' as any)
+        .from('wallet_transactions')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100)
@@ -1121,7 +1149,7 @@ export const Admin: React.FC = () => {
     try {
       // 1. Fetch immutable system audit logs
       const { data: sysLogs, error: sysErr } = await supabase
-        .from('system_audit_logs' as any)
+        .from('system_audit_logs')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100)
@@ -1132,7 +1160,7 @@ export const Admin: React.FC = () => {
 
       // 2. Fetch authentication & login audit logs
       const { data: authLogs, error: authErr } = await supabase
-        .from('auth_audit_logs' as any)
+        .from('auth_audit_logs')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100)
@@ -1143,7 +1171,7 @@ export const Admin: React.FC = () => {
         // Tally anomalous login bursts in past 24 hours
         const past24h = Date.now() - 24 * 60 * 60 * 1000
         const suspicious = authLogs.filter(
-          (l: any) => l.is_suspicious && new Date(l.created_at).getTime() >= past24h
+          (l: AuthAuditLogRow) => l.is_suspicious && new Date(l.created_at).getTime() >= past24h
         )
         setSuspiciousLoginCount(suspicious.length)
       }
@@ -1295,9 +1323,8 @@ export const Admin: React.FC = () => {
       })
 
       if (error) throw error
-      const res = data as any
-      if (res && res.success === false) {
-        throw new Error(res.message || 'Failed to approve payout')
+      if (data && data.success === false) {
+        throw new Error(data.message || 'Failed to approve payout')
       }
 
       setAdminPayouts((prev) =>
@@ -1318,7 +1345,7 @@ export const Admin: React.FC = () => {
     }
   }
 
-  const handleRejectPayout = async (payout: any) => {
+  const handleRejectPayout = async (payout: PayoutRow) => {
     const reason = window.prompt('Please enter a rejection reason (this will be noted on the payout):', 'Account details could not be processed')
     if (reason === null) return
 
@@ -1332,9 +1359,8 @@ export const Admin: React.FC = () => {
       })
 
       if (error) throw error
-      const res = data as any
-      if (res && res.success === false) {
-        throw new Error(res.message || 'Failed to reject payout')
+      if (data && data.success === false) {
+        throw new Error(data.message || 'Failed to reject payout')
       }
 
       setAdminPayouts((prev) =>
@@ -2116,18 +2142,6 @@ export const Admin: React.FC = () => {
   // ---------------------------------------------------------------------------
   // Super Admin & Authorized Staff: System Maintenance Management
   // ---------------------------------------------------------------------------
-  const fetchMaintenanceData = async () => {
-    setLoadingMaintenance(true)
-    try {
-      const s = await fetchSystemSettings()
-      setMaintenanceSettings(s)
-    } catch (err) {
-      console.warn('Failed to load maintenance settings:', err)
-    } finally {
-      setLoadingMaintenance(false)
-    }
-  }
-
   const handleSaveMaintenance = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!canManageMaintenance) {
@@ -2171,7 +2185,7 @@ export const Admin: React.FC = () => {
   }
 
   // Quick Presets: set target date to now + minutes
-  const handleSetMaintenancePreset = (field: 'on' | 'off', minutes: number | null) => {
+  const handleSetMaintenancePreset = useCallback((field: 'on' | 'off', minutes: number | null) => {
     const key = field === 'on' ? 'maintenance_auto_on_at' : 'maintenance_auto_off_at'
     if (minutes === null) {
       setMaintenanceSettings((prev) => ({ ...prev, [key]: null }))
@@ -2179,17 +2193,17 @@ export const Admin: React.FC = () => {
     }
     const targetDate = new Date(Date.now() + minutes * 60 * 1000)
     setMaintenanceSettings((prev) => ({ ...prev, [key]: targetDate.toISOString() }))
-  }
+  }, [])
 
   // Delta fine-tuning: shifts existing datetime by deltaMinutes (positive or negative)
   // If empty, starts from now + deltaMinutes
-  const handleDeltaAdjust = (field: 'on' | 'off', deltaMinutes: number) => {
+  const handleDeltaAdjust = useCallback((field: 'on' | 'off', deltaMinutes: number) => {
     const key = field === 'on' ? 'maintenance_auto_on_at' : 'maintenance_auto_off_at'
     const currentVal = maintenanceSettings[key]
     const baseTime = currentVal ? new Date(currentVal).getTime() : Date.now()
     const targetDate = new Date(baseTime + deltaMinutes * 60 * 1000)
     setMaintenanceSettings((prev) => ({ ...prev, [key]: targetDate.toISOString() }))
-  }
+  }, [maintenanceSettings])
 
   // ---------------------------------------------------------------------------
   // Filtered & Paginated Questions for Question Bank Tab
@@ -2401,11 +2415,11 @@ export const Admin: React.FC = () => {
       {/* ======================================================================= */}
       {/* Navigation Tabs (RBAC-Aware)                                            */}
       {/* ======================================================================= */}
-      <div className="flex border-b border-gray-200 overflow-x-auto no-scrollbar gap-1">
+      <div className="flex flex-nowrap items-center border-b border-gray-200 overflow-x-auto no-scrollbar gap-1.5 pb-0.5 -mx-3 px-3 sm:mx-0 sm:px-0 touch-pan-x max-w-full">
         {/* Tab 1: Dashboard Analytics */}
         <button
           onClick={() => setActiveTab('analytics')}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'analytics'
               ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2418,7 +2432,7 @@ export const Admin: React.FC = () => {
         {/* Tab 2: Question Bank Editor */}
         <button
           onClick={() => setActiveTab('questions')}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'questions'
               ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2434,7 +2448,7 @@ export const Admin: React.FC = () => {
         {/* Tab 3: Support Inbox (Admin & Super Admin) */}
         <button
           onClick={() => setActiveTab('support')}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'support'
               ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2456,7 +2470,7 @@ export const Admin: React.FC = () => {
         {/* Tab: Notice Board (Admin & Super Admin) */}
         <button
           onClick={() => setActiveTab('notices')}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'notices'
               ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2472,7 +2486,7 @@ export const Admin: React.FC = () => {
         {/* Tab 4: User Management (Admin & Super Admin) */}
         <button
           onClick={() => setActiveTab('users')}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'users'
               ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2489,7 +2503,7 @@ export const Admin: React.FC = () => {
         {isSuperAdmin && (
           <button
             onClick={() => setActiveTab('access')}
-            className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === 'access'
                 ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
                 : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2509,7 +2523,7 @@ export const Admin: React.FC = () => {
             setActiveTab('settings')
             fetchMaintenanceData()
           }}
-          className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'settings'
               ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
               : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2536,7 +2550,7 @@ export const Admin: React.FC = () => {
               setActiveTab('monetization')
               fetchAdminMonetizationData()
             }}
-            className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === 'monetization'
                 ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
                 : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2559,7 +2573,7 @@ export const Admin: React.FC = () => {
               setActiveTab('security')
               fetchSecurityAuditData()
             }}
-            className={`py-3 px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+            className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === 'security'
                 ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
                 : 'border-transparent text-gray-500 hover:text-gray-900'
@@ -2663,7 +2677,7 @@ export const Admin: React.FC = () => {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs sm:text-sm">
+              <table className="w-full min-w-[550px] text-left text-xs sm:text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                   <tr>
                     <th className="py-3 px-4">Subject</th>
@@ -3854,7 +3868,7 @@ export const Admin: React.FC = () => {
               ) : (
                 <div className="bg-white rounded-xl border border-gray-200 shadow-2xs overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[700px] text-left text-xs sm:text-sm">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="py-3 px-4">Candidate Profile</th>
@@ -4121,7 +4135,7 @@ export const Admin: React.FC = () => {
               ) : (
                 <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[800px] text-left text-xs sm:text-sm">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="py-3.5 px-4">Admin Profile</th>
@@ -4914,7 +4928,9 @@ export const Admin: React.FC = () => {
                     <span className="font-semibold text-gray-500">Status:</span>
                     <select
                       value={payoutStatusFilter}
-                      onChange={(e) => setPayoutStatusFilter(e.target.value as any)}
+                      onChange={(e) =>
+                        setPayoutStatusFilter(e.target.value as 'all' | 'pending' | 'completed' | 'rejected')
+                      }
                       className="px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
                       <option value="all">All Payouts ({adminPayouts.length})</option>
@@ -4936,7 +4952,7 @@ export const Admin: React.FC = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[700px] text-left text-xs sm:text-sm">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="py-3 px-4">Candidate</th>
@@ -5050,7 +5066,7 @@ export const Admin: React.FC = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[700px] text-left text-xs sm:text-sm">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="py-3 px-4">Affiliate Candidate</th>
@@ -5141,7 +5157,7 @@ export const Admin: React.FC = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[700px] text-left text-xs sm:text-sm">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="py-3 px-4">Date & Time</th>
@@ -5250,7 +5266,7 @@ export const Admin: React.FC = () => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[700px] text-left text-xs sm:text-sm">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
                         <tr>
                           <th className="py-3 px-4">Timestamp</th>
@@ -5429,7 +5445,7 @@ export const Admin: React.FC = () => {
                   <div className="p-8 text-center text-xs text-gray-400">No system audit records found.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                    <table className="w-full min-w-[650px] text-left text-xs">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[10px]">
                         <tr>
                           <th className="py-3 px-4">Timestamp</th>
@@ -5534,12 +5550,12 @@ export const Admin: React.FC = () => {
                                         Data State Transformation (Before ➔ After)
                                       </div>
                                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {/* Old Data */}
+                                          {/* Old Data */}
                                         <div className="space-y-1">
                                           <span className="text-[11px] font-bold text-rose-700 uppercase tracking-wider">
                                             Previous State (Before)
                                           </span>
-                                          <pre className="p-3 rounded-xl bg-white border border-rose-200 text-rose-950 font-mono text-[11px] max-h-48 overflow-y-auto whitespace-pre-wrap">
+                                          <pre className="p-3 rounded-xl bg-white border border-rose-200 text-rose-950 font-mono text-[11px] max-h-48 overflow-y-auto whitespace-pre-wrap break-all">
                                             {log.old_data
                                               ? JSON.stringify(log.old_data, null, 2)
                                               : 'null (Initial Creation)'}
@@ -5551,7 +5567,7 @@ export const Admin: React.FC = () => {
                                           <span className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
                                             Updated State (After)
                                           </span>
-                                          <pre className="p-3 rounded-xl bg-white border border-emerald-200 text-emerald-950 font-mono text-[11px] max-h-48 overflow-y-auto whitespace-pre-wrap">
+                                          <pre className="p-3 rounded-xl bg-white border border-emerald-200 text-emerald-950 font-mono text-[11px] max-h-48 overflow-y-auto whitespace-pre-wrap break-all">
                                             {log.new_data
                                               ? JSON.stringify(log.new_data, null, 2)
                                               : 'null (Deletion)'}
@@ -5621,7 +5637,7 @@ export const Admin: React.FC = () => {
                   <div className="p-8 text-center text-xs text-gray-400">No authentication logs found.</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                    <table className="w-full min-w-[650px] text-left text-xs">
                       <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[10px]">
                         <tr>
                           <th className="py-3 px-4">Timestamp</th>
@@ -5707,8 +5723,8 @@ export const Admin: React.FC = () => {
       {/* MODAL 1: SAFETY CONFIRMATION FOR ACCOUNT DELETION                       */}
       {/* ======================================================================= */}
       {userToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-150 mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 shadow-2xl border border-gray-200 text-center animate-in fade-in zoom-in-95 duration-150 mx-auto">
             <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 text-2xl flex items-center justify-center mx-auto mb-4">
               ⚠️
             </div>
@@ -5750,8 +5766,8 @@ export const Admin: React.FC = () => {
       {/* MODAL 2: BULK WIPE SUBJECT QUESTIONS (Super Admin Only)                 */}
       {/* ======================================================================= */}
       {showBulkWipeModal && activeSubject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-red-200 text-center animate-in fade-in zoom-in-95 duration-150 mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 shadow-2xl border border-red-200 text-center animate-in fade-in zoom-in-95 duration-150 mx-auto">
             <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 text-2xl flex items-center justify-center mx-auto mb-4">
               🗑️
             </div>
@@ -5808,7 +5824,7 @@ export const Admin: React.FC = () => {
       {/* ======================================================================= */}
       {showBulkUploadModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-3xl max-h-[90vh] overflow-y-auto p-5 sm:p-8 shadow-2xl border border-gray-200 my-4 sm:my-8 space-y-5 animate-in fade-in zoom-in-95 duration-150 mx-auto">
+          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-3xl max-h-[90dvh] overflow-y-auto p-5 sm:p-8 shadow-2xl border border-gray-200 my-4 sm:my-8 space-y-5 animate-in fade-in zoom-in-95 duration-150 mx-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2.5">
                 <span className="w-9 h-9 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center text-lg">
@@ -6006,7 +6022,7 @@ export const Admin: React.FC = () => {
       {/* ======================================================================= */}
       {showAddQuestionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-8 shadow-2xl border border-gray-200 my-4 sm:my-8 mx-auto">
+          <div className="bg-white rounded-2xl w-[95%] sm:w-full max-w-2xl max-h-[90dvh] overflow-y-auto p-5 sm:p-8 shadow-2xl border border-gray-200 my-4 sm:my-8 mx-auto">
             <div className="flex items-center justify-between pb-4 border-b border-gray-100">
               <div>
                 <h3 className="text-lg font-bold text-gray-900">
@@ -6222,8 +6238,8 @@ export const Admin: React.FC = () => {
       {/* MODAL: DIRECT MESSAGE CANDIDATE                                         */}
       {/* ======================================================================= */}
       {dmTargetUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh] mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] mx-auto">
             <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-base flex items-center gap-2">
@@ -6306,8 +6322,8 @@ export const Admin: React.FC = () => {
       {/* MODAL: CREATE / EDIT NOTICE                                             */}
       {/* ======================================================================= */}
       {showNoticeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh] mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] mx-auto">
             <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-base flex items-center gap-2">
@@ -6387,8 +6403,8 @@ export const Admin: React.FC = () => {
       {/* MODAL: DELETE NOTICE CONFIRMATION                                       */}
       {/* ======================================================================= */}
       {noticeToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-sm max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4 mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-gray-200 w-[95%] sm:w-full max-w-sm max-h-[90dvh] overflow-y-auto p-6 shadow-2xl space-y-4 mx-auto">
             <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto text-2xl font-bold">
               🗑️
             </div>

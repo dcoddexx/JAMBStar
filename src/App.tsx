@@ -20,11 +20,10 @@ import ResetPassword from "./pages/ResetPassword";
 import StudyGuides from "./pages/StudyGuides";
 import StudyGuideDetail from "./pages/StudyGuideDetail";
 import About from "./pages/About";
-import Navbar, { normalizeRole, isUserAdmin } from "./components/Navbar";
+import Navbar from "./components/Navbar";
+import { normalizeRole, isUserAdmin } from "./lib/roles";
 import { MaintenanceScreen } from "./components/MaintenanceScreen";
 import { fetchSystemSettings, type SystemSettings } from "./services/systemSettings";
-
-export { normalizeRole, isUserAdmin };
 
 interface AuthUser {
   id: string;
@@ -283,7 +282,7 @@ const App: React.FC = () => {
         <Navbar user={user} role={role} onSignOut={handleSignOut} />
 
         {/* Main Content Area */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 max-w-full overflow-x-hidden">
+        <main className="flex-1 min-w-0 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 max-w-full overflow-x-clip">
           <Routes>
             <Route path="/" element={<Landing />} />
 
