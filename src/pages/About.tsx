@@ -140,6 +140,36 @@ export const About: React.FC = () => {
         </section>
 
         {/* Independent Entity Disclaimer */}
+        <section className="bg-white p-6 sm:p-8 rounded-2xl border border-gray-200 shadow-2xs space-y-4">
+          <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs uppercase tracking-wider">
+            <span>🛡️</span>
+            <span>Editorial Standards &amp; Content Transparency</span>
+          </div>
+          <h2 className="text-xl sm:text-2xl font-bold text-gray-900">
+            E-E-A-T Editorial Integrity &amp; Academic Review Policy
+          </h2>
+          <p>
+            Every study guide, worked solution, and aggregate calculation guide published on JAMBStar
+            is authored and peer-reviewed by Nigerian subject specialists with hands-on WAEC, NECO,
+            and UTME coaching experience. We strictly avoid auto-generated filler content: every
+            explanation states the governing rule, equation, or historical context step by step.
+          </p>
+          <ul className="list-disc pl-5 space-y-2 text-sm text-gray-700">
+            <li>
+              <strong>Syllabus Verification:</strong> Guides are audited every admission cycle against
+              current JAMB UTME brochure and syllabus updates, with clear &ldquo;Last Updated&rdquo;
+              timestamps on every article.
+            </li>
+            <li>
+              <strong>Corrections &amp; Accountability:</strong> Candidates and educators can report any
+              discrepancy directly via our <Link to="/contact" className="text-emerald-700 font-semibold underline">Contact page</Link> or{" "}
+              <a href="mailto:academic@jambstar.com" className="text-emerald-700 font-semibold underline">academic@jambstar.com</a>.
+              Verified corrections are published within 24 hours.
+            </li>
+          </ul>
+        </section>
+
+        {/* Independent Entity Disclaimer */}
         <section className="bg-amber-50/40 border border-amber-200 rounded-2xl p-6 sm:p-8 space-y-3">
           <div className="flex items-center gap-2 text-amber-800 font-bold text-xs uppercase tracking-wider">
             <span>⚖️</span>

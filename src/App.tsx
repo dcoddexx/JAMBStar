@@ -5,6 +5,7 @@ import {
   Route,
   Navigate,
   Link,
+  useLocation,
 } from "react-router-dom";
 import { supabase } from "./lib/supabase";
 import Landing from "./pages/Landing";
@@ -19,6 +20,8 @@ import Settings from "./pages/Settings";
 import ResetPassword from "./pages/ResetPassword";
 import StudyGuides from "./pages/StudyGuides";
 import StudyGuideDetail from "./pages/StudyGuideDetail";
+import PastQuestions from "./pages/PastQuestions";
+import UtmeCalculator from "./pages/UtmeCalculator";
 import About from "./pages/About";
 import Navbar from "./components/Navbar";
 import { normalizeRole, isUserAdmin } from "./lib/roles";
@@ -29,6 +32,27 @@ interface AuthUser {
   id: string;
   email?: string;
 }
+
+const NOINDEX_PREFIXES = ["/dashboard", "/admin", "/admin-portal", "/settings", "/reset-password"];
+
+const RouteRobotsManager: React.FC = () => {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const isPrivateAppShell = NOINDEX_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+    );
+    let robotsMeta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (!robotsMeta) {
+      robotsMeta = document.createElement("meta");
+      robotsMeta.name = "robots";
+      document.head.appendChild(robotsMeta);
+    }
+    robotsMeta.content = isPrivateAppShell ? "noindex, nofollow" : "index, follow";
+  }, [pathname]);
+
+  return null;
+};
 
 // -----------------------------------------------------------------------------
 // ProtectedRoute: Redirects unauthenticated users to landing ('/?auth=signup')
@@ -267,6 +291,7 @@ const App: React.FC = () => {
 
   return (
     <BrowserRouter>
+      <RouteRobotsManager />
       <div className="min-h-screen max-w-full overflow-x-hidden flex flex-col bg-slate-50 text-slate-900 antialiased font-sans">
         {/* Global Scheduled Maintenance Announcement Banner (Bypassed for Admins) */}
         {systemSettings?.is_maintenance && !isPrivilegedAdmin && (
@@ -349,9 +374,15 @@ const App: React.FC = () => {
             <Route path="/study-guides" element={<StudyGuides />} />
             <Route path="/study-guides/:slug" element={<StudyGuideDetail />} />
 
+            {/* Public Past Questions Bank & UTME Aggregate Calculator */}
+            <Route path="/past-questions" element={<PastQuestions />} />
+            <Route path="/past-questions/:subject" element={<PastQuestions />} />
+            <Route path="/utme-calculator" element={<UtmeCalculator />} />
+
             {/* Google AdSense Compliance & Legal Pages */}
             <Route path="/about" element={<About />} />
             <Route path="/privacy" element={<PrivacyPolicy />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
             <Route path="/terms" element={<TermsOfService />} />
             <Route path="/contact" element={<Contact />} />
 
@@ -372,8 +403,14 @@ const App: React.FC = () => {
               <Link to="/" className="hover:text-emerald-600 transition-colors">
                 Home
               </Link>
+              <Link to="/past-questions" className="hover:text-emerald-600 transition-colors">
+                Past Questions
+              </Link>
               <Link to="/study-guides" className="hover:text-emerald-600 transition-colors">
                 Study Guides
+              </Link>
+              <Link to="/utme-calculator" className="hover:text-emerald-600 transition-colors">
+                UTME Calculator
               </Link>
               <Link to="/pricing" className="hover:text-emerald-600 transition-colors">
                 Pricing

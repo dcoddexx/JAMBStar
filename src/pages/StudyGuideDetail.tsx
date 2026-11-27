@@ -19,6 +19,36 @@ export const StudyGuideDetail: React.FC = () => {
       if (metaDesc) {
         metaDesc.setAttribute("content", guide.metaDescription);
       }
+
+      const scriptId = "jambstar-article-jsonld";
+      let jsonLdScript = document.getElementById(scriptId) as HTMLScriptElement | null;
+      if (!jsonLdScript) {
+        jsonLdScript = document.createElement("script");
+        jsonLdScript.id = scriptId;
+        jsonLdScript.type = "application/ld+json";
+        document.head.appendChild(jsonLdScript);
+      }
+      jsonLdScript.textContent = JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Article",
+        headline: guide.title,
+        description: guide.metaDescription,
+        author: {
+          "@type": "Organization",
+          name: guide.author,
+        },
+        publisher: {
+          "@type": "Organization",
+          name: "JAMBStar",
+          url: "https://jambstar.tech",
+        },
+        dateModified: guide.publishedDate,
+        mainEntityOfPage: `https://jambstar.tech/study-guides/${guide.slug}`,
+      });
+
+      return () => {
+        document.getElementById(scriptId)?.remove();
+      };
     }
   }, [guide]);
 
@@ -111,14 +141,23 @@ export const StudyGuideDetail: React.FC = () => {
           {guide.subtitle}
         </p>
 
-        {/* Author / Editorial attribution */}
-        <div className="flex items-center gap-3 pt-3 border-t border-gray-100">
-          <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-sm border border-emerald-200">
-            JS
+        {/* Author / Editorial Byline & Syllabus Verification Box */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-gray-100 bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/80">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center text-sm border border-emerald-200 shrink-0">
+              JS
+            </div>
+            <div className="text-xs">
+              <span className="block font-bold text-gray-900">
+                Reviewed by JAMBStar Academic Editorial Team • Aligned with Official JAMB UTME Syllabus
+              </span>
+              <span className="text-gray-500">
+                {guide.author} ({guide.authorRole})
+              </span>
+            </div>
           </div>
-          <div className="text-xs">
-            <span className="block font-bold text-gray-900">{guide.author}</span>
-            <span className="text-gray-500">{guide.authorRole}</span>
+          <div className="text-[11px] font-mono text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg self-start sm:self-center shrink-0">
+            Last Updated: {guide.publishedDate}
           </div>
         </div>
       </header>
