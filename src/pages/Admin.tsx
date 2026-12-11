@@ -16,6 +16,53 @@ type ReferralRow = Database['public']['Tables']['referrals']['Row']
 type MonetizationAuditLogRow = Database['public']['Tables']['monetization_audit_logs']['Row']
 type WalletTransactionRow = Database['public']['Tables']['wallet_transactions']['Row']
 type AdminNotificationRow = Database['public']['Tables']['admin_notifications']['Row']
+type PartnerApplicationRow = Database['public']['Tables']['partner_applications']['Row']
+type BulkSettlementBatchRow = Database['public']['Tables']['bulk_settlement_batches']['Row']
+
+const ADMIN_PERMISSIONS_CATALOG = [
+  {
+    key: 'can_manage_pro' as const,
+    title: 'Manage Student Pro Upgrades',
+    description:
+      'Allows upgrading individual students to Pro or revoking Pro status in User Management.',
+    icon: '⭐',
+  },
+  {
+    key: 'can_manage_monetization_invites' as const,
+    title: 'Send Affiliate Invitations & Tier Offers',
+    description:
+      'Allows inviting Pro students into the referral program and sending custom reward tier offers.',
+    icon: '📨',
+  },
+  {
+    key: 'can_view_monetization' as const,
+    title: 'View Monetization & Referral Reports',
+    description:
+      'Allows viewing affiliate balances, referral lists, and payout records (read-only unless payout approval is also turned on).',
+    icon: '📊',
+  },
+  {
+    key: 'can_process_payouts' as const,
+    title: 'Approve & Send Affiliate Payouts',
+    description:
+      'Allows sending Paystack transfers, recording manual bank transfers with receipt IDs, and rejecting/refunding withdrawal requests.',
+    icon: '⚡',
+  },
+  {
+    key: 'can_manage_partners' as const,
+    title: 'Approve Organizations & Bulk Coaching Batches',
+    description:
+      'Allows approving or rejecting Organization (Coaching Center) & Campus Creator applications, toggling Organization labels/modes, and approving Bulk Cash student upgrade batches.',
+    icon: '🏫',
+  },
+  {
+    key: 'can_manage_maintenance' as const,
+    title: 'Control Site Maintenance Mode',
+    description:
+      'Allows turning site-wide maintenance mode on or off during technical updates.',
+    icon: '🛠️',
+  },
+]
 
 export interface Profile {
   id: string
@@ -43,6 +90,12 @@ export interface Profile {
   can_view_monetization?: boolean
   can_manage_maintenance?: boolean
   can_process_payouts?: boolean
+  can_manage_partners?: boolean
+  account_label?: 'individual' | 'organization'
+  partner_tier?: 'student' | 'creator' | 'coaching_center'
+  organization_name?: string | null
+  coaching_settlement_mode?: 'online_code' | 'bulk_cash' | 'both' | null
+  custom_commission_rate?: number | null
   last_read_notices?: string | null
   created_at: string
 }
@@ -184,6 +237,7 @@ export const Admin: React.FC = () => {
     can_view_monetization?: boolean
     can_manage_maintenance?: boolean
     can_process_payouts?: boolean
+    can_manage_partners?: boolean
   } | null>(null)
   const [loadingUser, setLoadingUser] = useState<boolean>(true)
 
@@ -220,6 +274,26 @@ export const Admin: React.FC = () => {
   const [autoPayoutEnabled, setAutoPayoutEnabled] = useState<boolean>(false)
   const [autoPayoutMaxAmount, setAutoPayoutMaxAmount] = useState<string>('5000')
   const [savingAutoPayout, setSavingAutoPayout] = useState<boolean>(false)
+
+  // Partner & Bulk Coaching State
+  const [autoApproveOrgSignup, setAutoApproveOrgSignup] = useState<boolean>(false)
+  const [savingAutoApproveOrg, setSavingAutoApproveOrg] = useState<boolean>(false)
+  const [partnerApplications, setPartnerApplications] = useState<PartnerApplicationRow[]>([])
+  const [bulkBatches, setBulkBatches] = useState<BulkSettlementBatchRow[]>([])
+  const [partnerActionId, setPartnerActionId] = useState<string | null>(null)
+  const [appReviewRate, setAppReviewRate] = useState<Record<string, string>>({})
+  const [appReviewMode, setAppReviewMode] = useState<Record<string, 'online_code' | 'bulk_cash' | 'both'>>({})
+  const [directPartnerSearch, setDirectPartnerSearch] = useState<string>('')
+  const [directPartnerEdit, setDirectPartnerEdit] = useState<{
+    userId: string
+    name: string
+    accountLabel: 'individual' | 'organization'
+    partnerTier: 'student' | 'creator' | 'coaching_center'
+    customRate: string
+    settlementMode: 'online_code' | 'bulk_cash' | 'both'
+    orgName: string
+  } | null>(null)
+  const [savingDirectPartner, setSavingDirectPartner] = useState<boolean>(false)
 
   // User Management State
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -367,6 +441,7 @@ export const Admin: React.FC = () => {
   const canViewMonetization = isSuperAdmin || currentUser?.can_view_monetization === true
   const canManageMaintenance = isSuperAdmin || currentUser?.can_manage_maintenance === true
   const canProcessPayouts = isSuperAdmin || currentUser?.can_process_payouts === true
+  const canManagePartners = isSuperAdmin || currentUser?.can_manage_partners === true
   const adminPendingPayoutsCount = useMemo(
     () => adminPayouts.filter((p) => p.status === 'pending').length,
     [adminPayouts]
@@ -409,6 +484,7 @@ export const Admin: React.FC = () => {
           can_view_monetization: profile?.can_view_monetization === true,
           can_manage_maintenance: profile?.can_manage_maintenance === true,
           can_process_payouts: profile?.can_process_payouts === true,
+          can_manage_partners: profile?.can_manage_partners === true,
         })
       }
     } catch (err) {
@@ -843,7 +919,8 @@ export const Admin: React.FC = () => {
       | 'can_manage_monetization_invites'
       | 'can_view_monetization'
       | 'can_manage_maintenance'
-      | 'can_process_payouts',
+      | 'can_process_payouts'
+      | 'can_manage_partners',
     currentVal: boolean
   ) => {
     if (!isSuperAdmin) {
@@ -1183,6 +1260,21 @@ export const Admin: React.FC = () => {
       const s = await fetchSystemSettings()
       setAutoPayoutEnabled(s.auto_payout_enabled === true)
       setAutoPayoutMaxAmount(String(s.auto_payout_max_amount ?? 5000))
+      setAutoApproveOrgSignup(s.auto_approve_org_signup === true)
+
+      const { data: appData } = await supabase
+        .from('partner_applications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100)
+      if (appData) setPartnerApplications(appData)
+
+      const { data: batchData } = await supabase
+        .from('bulk_settlement_batches')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100)
+      if (batchData) setBulkBatches(batchData)
     } catch (err) {
       console.warn('Error fetching admin monetization data:', err)
     } finally {
@@ -1190,9 +1282,9 @@ export const Admin: React.FC = () => {
     }
   }
 
-  // Live Realtime Sync for Payouts & Admin Payout Notifications
+  // Live Realtime Sync for Payouts, Admin Notifications, Partner Applications & Bulk Batches
   useEffect(() => {
-    if (!canViewMonetization && !canProcessPayouts) return
+    if (!canViewMonetization && !canProcessPayouts && !canManagePartners) return
 
     const channel = supabase
       .channel('admin-payouts-realtime-sync')
@@ -1210,12 +1302,26 @@ export const Admin: React.FC = () => {
           fetchAdminMonetizationData()
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'partner_applications' },
+        () => {
+          fetchAdminMonetizationData()
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bulk_settlement_batches' },
+        () => {
+          fetchAdminMonetizationData()
+        }
+      )
       .subscribe()
 
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [canViewMonetization, canProcessPayouts])
+  }, [canViewMonetization, canProcessPayouts, canManagePartners])
 
   // Fetch System-Wide Security Audit Logs & Login Telemetry
   const fetchSecurityAuditData = async () => {
@@ -1519,6 +1625,163 @@ export const Admin: React.FC = () => {
       }
     } catch (err) {
       console.warn('Could not mark notification read:', err)
+    }
+  }
+
+  // Partner & Bulk Coaching Admin Handlers
+  const handleToggleAutoApproveOrg = async () => {
+    if (!isSuperAdmin) return
+    const nextVal = !autoApproveOrgSignup
+    setSavingAutoApproveOrg(true)
+    try {
+      const res = await updateSystemSettings({ auto_approve_org_signup: nextVal })
+      if (!res.success) throw new Error(res.error || 'Failed to update setting.')
+      setAutoApproveOrgSignup(nextVal)
+      setProfileActionMsg({
+        type: 'success',
+        text: `Auto-Approve Organization Sign-Ups is now ${nextVal ? 'ON' : 'OFF'}.`,
+      })
+      setTimeout(() => setProfileActionMsg(null), 4000)
+    } catch (err: unknown) {
+      const e = err as Error
+      setProfileActionMsg({ type: 'error', text: e.message })
+    } finally {
+      setSavingAutoApproveOrg(false)
+    }
+  }
+
+  const handleReviewPartnerApp = async (
+    app: PartnerApplicationRow,
+    decision: 'approved' | 'rejected'
+  ) => {
+    if (!canManagePartners) return
+    let adminNote: string | null = null
+    if (decision === 'rejected') {
+      const reason = window.prompt('Optional rejection reason for the applicant:', 'Does not meet partner criteria at this time')
+      if (reason === null) return
+      adminNote = reason
+    }
+
+    const customRateRaw = appReviewRate[app.id]
+    const parsedRate = customRateRaw ? Number(customRateRaw) : null
+    const selectedMode =
+      app.requested_tier === 'coaching_center'
+        ? appReviewMode[app.id] || app.preferred_settlement_mode || 'online_code'
+        : null
+
+    setPartnerActionId(app.id)
+    try {
+      const { data, error } = await supabase.rpc('review_partner_application', {
+        p_application_id: app.id,
+        p_decision: decision,
+        p_custom_rate: parsedRate && !isNaN(parsedRate) ? parsedRate : null,
+        p_settlement_mode: selectedMode,
+        p_admin_note: adminNote,
+      })
+
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to review application.')
+
+      setProfileActionMsg({
+        type: 'success',
+        text: `Partner application for ${app.organization_or_brand_name} ${decision}.`,
+      })
+      setTimeout(() => setProfileActionMsg(null), 4000)
+      await Promise.all([fetchAdminMonetizationData(), fetchProfiles()])
+    } catch (err: unknown) {
+      const e = err as Error
+      setProfileActionMsg({ type: 'error', text: e.message })
+    } finally {
+      setPartnerActionId(null)
+    }
+  }
+
+  const handleProcessBulkBatch = async (
+    batch: BulkSettlementBatchRow,
+    decision: 'approved' | 'rejected'
+  ) => {
+    if (!canManagePartners) return
+    let note: string | null = null
+    if (decision === 'approved') {
+      if (
+        !window.confirm(
+          `Approve bulk batch for ${batch.organization_name || batch.center_email}? This will immediately upgrade ${batch.student_count} eligible student(s) to Pro.`
+        )
+      ) {
+        return
+      }
+    } else {
+      const reason = window.prompt('Enter rejection reason (e.g. Receipt not found in bank statement):', 'Bank transfer receipt could not be verified')
+      if (reason === null) return
+      note = reason
+    }
+
+    setPartnerActionId(batch.id)
+    try {
+      const { data, error } = await supabase.rpc('admin_process_bulk_cash_batch', {
+        p_batch_id: batch.id,
+        p_decision: decision,
+        p_admin_note: note,
+      })
+
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to process batch.')
+
+      setProfileActionMsg({
+        type: 'success',
+        text:
+          decision === 'approved'
+            ? `🏫 Bulk batch approved! ${data.upgraded_count ?? 0} student account(s) upgraded to Pro.`
+            : 'Bulk settlement batch rejected.',
+      })
+      setTimeout(() => setProfileActionMsg(null), 5000)
+      await Promise.all([fetchAdminMonetizationData(), fetchProfiles()])
+    } catch (err: unknown) {
+      const e = err as Error
+      setProfileActionMsg({ type: 'error', text: e.message })
+    } finally {
+      setPartnerActionId(null)
+    }
+  }
+
+  const handleSaveDirectPartnerSettings = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!canManagePartners || !directPartnerEdit) return
+    setSavingDirectPartner(true)
+    try {
+      const rateNum = directPartnerEdit.customRate.trim()
+        ? Number(directPartnerEdit.customRate)
+        : null
+      const { data, error } = await supabase.rpc('admin_update_account_partner_settings', {
+        p_user_id: directPartnerEdit.userId,
+        p_account_label: directPartnerEdit.accountLabel,
+        p_partner_tier: directPartnerEdit.partnerTier,
+        p_custom_rate: rateNum && !isNaN(rateNum) ? rateNum : null,
+        p_settlement_mode:
+          directPartnerEdit.partnerTier === 'coaching_center'
+            ? directPartnerEdit.settlementMode
+            : null,
+        p_organization_name:
+          directPartnerEdit.accountLabel === 'organization'
+            ? directPartnerEdit.orgName.trim() || null
+            : null,
+      })
+
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to update partner settings.')
+
+      setProfileActionMsg({
+        type: 'success',
+        text: `Updated account label & partner settings for ${directPartnerEdit.name}.`,
+      })
+      setDirectPartnerEdit(null)
+      setTimeout(() => setProfileActionMsg(null), 4000)
+      await fetchProfiles()
+    } catch (err: unknown) {
+      const errObj = err as Error
+      setProfileActionMsg({ type: 'error', text: errObj.message })
+    } finally {
+      setSavingDirectPartner(false)
     }
   }
 
@@ -2676,8 +2939,8 @@ export const Admin: React.FC = () => {
           </span>
         </button>
 
-        {/* Tab 5: Admin Access (Super Admin Only) */}
-        {isSuperAdmin && (
+        {/* Tab 5: Admin Access (All Admins see My Permissions; Super Admin manages Team) */}
+        {isAdmin && (
           <button
             onClick={() => setActiveTab('access')}
             className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
@@ -2687,10 +2950,12 @@ export const Admin: React.FC = () => {
             }`}
           >
             <span>🛡️</span>
-            <span>Admin Access</span>
-            <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 font-bold font-mono">
-              {profiles.filter((p) => p.role === 'admin').length}
-            </span>
+            <span>{isSuperAdmin ? 'Admin Access & RBAC' : 'My Permissions'}</span>
+            {isSuperAdmin && (
+              <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 font-bold font-mono">
+                {profiles.filter((p) => p.role === 'admin').length}
+              </span>
+            )}
           </button>
         )}
 
@@ -2720,8 +2985,8 @@ export const Admin: React.FC = () => {
           )}
         </button>
 
-        {/* Tab 6: Monetization & Payouts (Super Admin & Authorized Staff) */}
-        {canViewMonetization && (
+        {/* Tab 6: Monetization, Partners & Payouts (Super Admin & Authorized Staff) */}
+        {(canViewMonetization || canProcessPayouts || canManagePartners) && (
           <button
             onClick={() => {
               setActiveTab('monetization')
@@ -2734,10 +2999,10 @@ export const Admin: React.FC = () => {
             }`}
           >
             <span>💰</span>
-            <span>Monetization & Payouts</span>
-            {adminPendingPayoutsCount > 0 && (
+            <span>Monetization &amp; Partners</span>
+            {(adminPendingPayoutsCount + partnerApplications.filter((a) => a.status === 'pending').length + bulkBatches.filter((b) => b.status === 'pending').length) > 0 && (
               <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-amber-500 text-white font-bold font-mono animate-pulse">
-                {adminPendingPayoutsCount}
+                {adminPendingPayoutsCount + partnerApplications.filter((a) => a.status === 'pending').length + bulkBatches.filter((b) => b.status === 'pending').length}
               </span>
             )}
           </button>
@@ -4252,35 +4517,93 @@ export const Admin: React.FC = () => {
       )}
 
       {/* ======================================================================= */}
-      {/* SECTION 5: ADMIN ACCESS PANEL (Super Admin Only)                        */}
+      {/* SECTION 5: ADMIN ACCESS & PLAIN-ENGLISH RBAC MATRIX                     */}
       {/* ======================================================================= */}
       {activeTab === 'access' && (
-        <div className="space-y-4">
-          {!isSuperAdmin ? (
-            <div className="bg-white p-12 text-center rounded-2xl border border-gray-200 shadow-sm space-y-3">
-              <span className="text-4xl">🔒</span>
-              <h2 className="text-xl font-extrabold text-gray-900">
-                Super Admin Access Required
-              </h2>
-              <p className="text-sm text-gray-500 max-w-md mx-auto">
-                Only Super Admins can manage administrative access rights and toggle permissions for other administrators.
-              </p>
+        <div className="space-y-6">
+          {/* Visible to ALL Admins: My Access & Permissions Card */}
+          <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                  <span>🔑</span>
+                  <span>My Access &amp; Permissions</span>
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Plain-English overview of the specialized administrative capabilities currently active on your account.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full text-xs font-bold uppercase bg-purple-100 text-purple-800 border border-purple-200 self-start sm:self-center">
+                {isSuperAdmin ? 'Super Admin (Full Access)' : 'Standard Admin'}
+              </span>
             </div>
-          ) : (
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {ADMIN_PERMISSIONS_CATALOG.map((perm) => {
+                const isGranted = isSuperAdmin || currentUser?.[perm.key] === true
+                return (
+                  <div
+                    key={perm.key}
+                    className={`p-4 rounded-xl border transition-all space-y-2 ${
+                      isGranted
+                        ? 'bg-emerald-50/60 border-emerald-300 text-emerald-950'
+                        : 'bg-gray-50 border-gray-200 text-gray-400 opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-base">{perm.icon}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          isGranted
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-gray-200 text-gray-600'
+                        }`}
+                      >
+                        {isGranted ? '✓ Active' : '🔒 Not Granted'}
+                      </span>
+                    </div>
+                    <h3 className={`text-xs font-bold ${isGranted ? 'text-gray-900' : 'text-gray-600'}`}>
+                      {perm.title}
+                    </h3>
+                    <p className={`text-[11px] leading-relaxed ${isGranted ? 'text-gray-700' : 'text-gray-500'}`}>
+                      {perm.description}
+                    </p>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {isSuperAdmin && (
             <div className="space-y-6">
               <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                     <span>🛡️</span>
-                    <span>Admin Access Management</span>
+                    <span>Super Admin Team Permissions Control</span>
                   </h2>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Configure granular permissions for administrative staff. Toggle access for posting notices, managing student accounts, curating question banks, and granting Pro tier.
+                    Toggle granular permissions for administrative staff. New admins have sensitive partner and payout permissions OFF by default.
                   </p>
                 </div>
                 <span className="text-xs font-mono font-bold px-3 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200 self-start sm:self-auto">
                   {profiles.filter((p) => p.role === 'admin').length} Active Admin(s)
                 </span>
+              </div>
+
+              {/* Plain-English Layman Reference Guide */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Plain-English Permission Guide
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[11px] text-slate-700">
+                  {ADMIN_PERMISSIONS_CATALOG.map((perm) => (
+                    <div key={perm.key} className="bg-white p-2.5 rounded-lg border border-slate-200">
+                      <span className="font-bold text-slate-900">{perm.icon} {perm.title}:</span>{' '}
+                      <span>{perm.description}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               {profileActionMsg && (
@@ -4324,6 +4647,7 @@ export const Admin: React.FC = () => {
                           <th className="py-3.5 px-4 text-center">Manage Invites</th>
                           <th className="py-3.5 px-4 text-center">Manage Maintenance</th>
                           <th className="py-3.5 px-4 text-center">Process Payouts</th>
+                          <th className="py-3.5 px-4 text-center">Manage Partners</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -4338,6 +4662,7 @@ export const Admin: React.FC = () => {
                             const canManageInvites = adm.can_manage_monetization_invites === true
                             const canMaintenance = adm.can_manage_maintenance === true
                             const canPayouts = adm.can_process_payouts === true
+                            const canPartners = adm.can_manage_partners === true
 
                             return (
                               <tr key={adm.id} className="hover:bg-gray-50/70 transition-colors">
@@ -4554,6 +4879,32 @@ export const Admin: React.FC = () => {
                                   </button>
                                   <span className="block text-[10px] text-gray-500 mt-0.5 font-medium">
                                     {canPayouts ? '⚡ Authorized' : 'Restricted'}
+                                  </span>
+                                </td>
+
+                                {/* Toggle: Can Manage Partners */}
+                                <td className="py-4 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleAdminPermission(
+                                        adm.id,
+                                        'can_manage_partners',
+                                        canPartners
+                                      )
+                                    }
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
+                                      canPartners ? 'bg-indigo-600' : 'bg-gray-300'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                        canPartners ? 'translate-x-6' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                  <span className="block text-[10px] text-gray-500 mt-0.5 font-medium">
+                                    {canPartners ? '🏫 Authorized' : 'Restricted'}
                                   </span>
                                 </td>
                               </tr>
@@ -4998,11 +5349,11 @@ export const Admin: React.FC = () => {
       )}
 
       {/* ======================================================================= */}
-      {/* SECTION 5: MONETIZATION & PAYOUT MANAGEMENT (Super Admin & Auth Staff)   */}
+      {/* SECTION 6: MONETIZATION, PARTNERS & PAYOUT MANAGEMENT                   */}
       {/* ======================================================================= */}
       {activeTab === 'monetization' && (
         <div className="space-y-6">
-          {!canViewMonetization ? (
+          {!(canViewMonetization || canProcessPayouts || canManagePartners) ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-gray-200 shadow-sm space-y-3">
               <span className="text-4xl">🔒</span>
               <h2 className="text-xl font-extrabold text-gray-900">
@@ -5209,6 +5560,474 @@ export const Admin: React.FC = () => {
                   </div>
                 )
               })()}
+
+              {/* Partner & Organization Management Section (Super Admin & can_manage_partners) */}
+              {canManagePartners && (
+                <div className="space-y-6">
+                  {/* Auto-Approve Organization Sign-Ups Toggle (Super Admin) */}
+                  {isSuperAdmin && (
+                    <div className="bg-white p-5 rounded-2xl border border-indigo-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                          <span>🏫</span>
+                          <span>Auto-Approve Organization Sign-Ups</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              autoApproveOrgSignup
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : 'bg-gray-100 text-gray-600'
+                            }`}
+                          >
+                            {autoApproveOrgSignup ? 'ON (Instant Org Activation)' : 'OFF (Manual Review Queue)'}
+                          </span>
+                        </h3>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          Recommended OFF: New Organization sign-ups are placed in the Pending Partner Applications queue for verification before unlocking ₦450/Pro partner rates.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingAutoApproveOrg}
+                        onClick={handleToggleAutoApproveOrg}
+                        className={`relative inline-flex h-7 w-13 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                          autoApproveOrgSignup ? 'bg-indigo-600' : 'bg-gray-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                            autoApproveOrgSignup ? 'translate-x-7' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Pending Partner & Organization Applications Queue */}
+                  <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden p-5 sm:p-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                      <div>
+                        <h3 className="text-base font-bold text-gray-900">
+                          Partner &amp; Organization Applications ({partnerApplications.filter((a) => a.status === 'pending').length} Pending)
+                        </h3>
+                        <p className="text-xs text-gray-500">
+                          Review VIP Campus Creator and Organization / Coaching Center applications, customize rates, and approve or reject.
+                        </p>
+                      </div>
+                    </div>
+
+                    {partnerApplications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl">
+                        No partner applications submitted yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[780px] text-left text-xs">
+                          <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] border-b border-gray-200">
+                            <tr>
+                              <th className="py-3 px-3">Applicant / Brand</th>
+                              <th className="py-3 px-3">Requested Tier</th>
+                              <th className="py-3 px-3">Audience / Info</th>
+                              <th className="py-3 px-3">Rate &amp; Mode</th>
+                              <th className="py-3 px-3">Status</th>
+                              <th className="py-3 px-3 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100">
+                            {partnerApplications.map((app) => {
+                              const applicant = profiles.find((p) => p.id === app.user_id)
+                              const defaultRate = app.requested_tier === 'coaching_center' ? '450' : '400'
+                              return (
+                                <tr key={app.id} className="hover:bg-gray-50/70">
+                                  <td className="py-3 px-3">
+                                    <div className="font-bold text-gray-900">{app.organization_or_brand_name}</div>
+                                    <div className="text-[11px] text-gray-500">
+                                      {applicant?.full_name || 'Candidate'} • {app.requested_label.toUpperCase()}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-3">
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                        app.requested_tier === 'coaching_center'
+                                          ? 'bg-indigo-100 text-indigo-800'
+                                          : 'bg-purple-100 text-purple-800'
+                                      }`}
+                                    >
+                                      {app.requested_tier === 'coaching_center' ? '🏫 Coaching Center' : '🌟 VIP Creator'}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-3 max-w-[200px] text-gray-600">
+                                    {app.audience_info || '—'}
+                                  </td>
+                                  <td className="py-3 px-3">
+                                    {app.status === 'pending' ? (
+                                      <div className="flex flex-col gap-1">
+                                        <input
+                                          type="number"
+                                          placeholder={`₦${defaultRate}`}
+                                          value={appReviewRate[app.id] ?? defaultRate}
+                                          onChange={(e) =>
+                                            setAppReviewRate((prev) => ({ ...prev, [app.id]: e.target.value }))
+                                          }
+                                          className="w-24 px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                                        />
+                                        {app.requested_tier === 'coaching_center' && (
+                                          <select
+                                            value={appReviewMode[app.id] || app.preferred_settlement_mode || 'online_code'}
+                                            onChange={(e) =>
+                                              setAppReviewMode((prev) => ({
+                                                ...prev,
+                                                [app.id]: e.target.value as 'online_code' | 'bulk_cash' | 'both',
+                                              }))
+                                            }
+                                            className="px-2 py-1 border border-gray-300 rounded text-[11px] bg-white"
+                                          >
+                                            <option value="online_code">Online Code</option>
+                                            <option value="bulk_cash">Bulk Cash</option>
+                                            <option value="both">Both</option>
+                                          </select>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-gray-500">
+                                        {app.reviewed_by_email ? `By ${app.reviewed_by_email}` : 'Reviewed'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-3">
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                        app.status === 'approved'
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : app.status === 'rejected'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      {app.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-3 text-right">
+                                    {app.status === 'pending' ? (
+                                      <div className="flex items-center justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={partnerActionId === app.id}
+                                          onClick={() => handleReviewPartnerApp(app, 'approved')}
+                                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={partnerActionId === app.id}
+                                          onClick={() => handleReviewPartnerApp(app, 'rejected')}
+                                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer disabled:opacity-50"
+                                        >
+                                          Reject
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-gray-400 italic">
+                                        {app.admin_note || 'Processed'}
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Bulk Cash Settlement Batches Queue */}
+                  <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden p-5 sm:p-6 space-y-4">
+                    <div className="border-b border-gray-100 pb-3">
+                      <h3 className="text-base font-bold text-gray-900">
+                        Bulk Cash Settlement Batches ({bulkBatches.filter((b) => b.status === 'pending').length} Pending)
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        Verify bank transfer receipts from Coaching Centers and upgrade all listed students to Pro in 1 click (no duplicate wallet credit is issued).
+                      </p>
+                    </div>
+
+                    {bulkBatches.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl">
+                        No bulk cash settlement batches submitted yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[780px] text-left text-xs">
+                          <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] border-b border-gray-200">
+                            <tr>
+                              <th className="py-3 px-3">Organization</th>
+                              <th className="py-3 px-3">Students &amp; Emails</th>
+                              <th className="py-3 px-3">Financial Split</th>
+                              <th className="py-3 px-3">Bank Receipt</th>
+                              <th className="py-3 px-3">Status</th>
+                              <th className="py-3 px-3 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100">
+                            {bulkBatches.map((batch) => (
+                              <tr key={batch.id} className="hover:bg-gray-50/70">
+                                <td className="py-3 px-3">
+                                  <div className="font-bold text-gray-900">
+                                    {batch.organization_name || 'Coaching Center'}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-gray-500">{batch.center_email}</div>
+                                </td>
+                                <td className="py-3 px-3 max-w-[220px]">
+                                  <div className="font-bold text-indigo-700">{batch.student_count} student(s)</div>
+                                  <div className="text-[10px] font-mono text-gray-500 truncate" title={batch.student_emails.join(', ')}>
+                                    {batch.student_emails.slice(0, 3).join(', ')}
+                                    {batch.student_emails.length > 3 ? ` +${batch.student_emails.length - 3} more` : ''}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3 font-mono text-[11px]">
+                                  <div>Gross: ₦{Number(batch.gross_collected).toLocaleString()}</div>
+                                  <div className="text-emerald-700 font-bold">Net Remitted: ₦{Number(batch.net_remitted_to_platform).toLocaleString()}</div>
+                                </td>
+                                <td className="py-3 px-3 font-mono text-[11px] text-gray-700">
+                                  {batch.payment_receipt_note}
+                                </td>
+                                <td className="py-3 px-3">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                      batch.status === 'approved'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : batch.status === 'rejected'
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {batch.status}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-3 text-right">
+                                  {batch.status === 'pending' ? (
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={partnerActionId === batch.id}
+                                        onClick={() => handleProcessBulkBatch(batch, 'approved')}
+                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer disabled:opacity-50"
+                                      >
+                                        ✓ Approve &amp; Upgrade All
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={partnerActionId === batch.id}
+                                        onClick={() => handleProcessBulkBatch(batch, 'rejected')}
+                                        className="px-2 py-1 rounded-lg text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer disabled:opacity-50"
+                                      >
+                                        Reject
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-gray-400">
+                                      {batch.processed_by_email || 'Processed'}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Direct Account Label & Partner Configurator */}
+                  <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+                      <div>
+                        <h3 className="text-base font-bold text-gray-900">
+                          Direct Account Label &amp; Partner Configurator
+                        </h3>
+                        <p className="text-xs text-gray-500">
+                          Switch any account between Individual and Organization, toggle Organization features ON/OFF, or set custom partner rates.
+                        </p>
+                      </div>
+                      <input
+                        type="text"
+                        value={directPartnerSearch}
+                        onChange={(e) => setDirectPartnerSearch(e.target.value)}
+                        placeholder="Search user by name or organization..."
+                        className="w-full sm:w-64 px-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+
+                    {directPartnerSearch.trim() && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {profiles
+                          .filter((p) => {
+                            const q = directPartnerSearch.trim().toLowerCase()
+                            return (
+                              (p.full_name || '').toLowerCase().includes(q) ||
+                              (p.organization_name || '').toLowerCase().includes(q) ||
+                              p.id.toLowerCase().includes(q)
+                            )
+                          })
+                          .slice(0, 6)
+                          .map((u) => (
+                            <div
+                              key={u.id}
+                              className="p-3.5 rounded-xl border border-gray-200 bg-slate-50 flex items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-gray-900 truncate">{u.full_name || 'Candidate'}</div>
+                                <div className="text-[11px] text-gray-500 truncate">
+                                  Label: <strong>{u.account_label || 'individual'}</strong> • Tier: <strong>{u.partner_tier || 'student'}</strong>
+                                  {u.organization_name ? ` • ${u.organization_name}` : ''}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDirectPartnerEdit({
+                                    userId: u.id,
+                                    name: u.full_name || 'Candidate',
+                                    accountLabel: u.account_label || 'individual',
+                                    partnerTier: u.partner_tier || 'student',
+                                    customRate: u.custom_commission_rate ? String(u.custom_commission_rate) : '',
+                                    settlementMode: u.coaching_settlement_mode || 'online_code',
+                                    orgName: u.organization_name || '',
+                                  })
+                                }
+                                className="shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
+                              >
+                                Configure
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+
+                    {directPartnerEdit && (
+                      <form
+                        onSubmit={handleSaveDirectPartnerSettings}
+                        className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-indigo-900">
+                            Editing Partner Settings: {directPartnerEdit.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setDirectPartnerEdit(null)}
+                            className="text-xs text-gray-500 hover:text-gray-800 cursor-pointer"
+                          >
+                            Cancel ✕
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">Account Label</label>
+                            <select
+                              value={directPartnerEdit.accountLabel}
+                              onChange={(e) =>
+                                setDirectPartnerEdit((prev) =>
+                                  prev ? { ...prev, accountLabel: e.target.value as 'individual' | 'organization' } : null
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white"
+                            >
+                              <option value="individual">Individual</option>
+                              <option value="organization">Organization</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">Partner Tier</label>
+                            <select
+                              value={directPartnerEdit.partnerTier}
+                              onChange={(e) =>
+                                setDirectPartnerEdit((prev) =>
+                                  prev
+                                    ? { ...prev, partnerTier: e.target.value as 'student' | 'creator' | 'coaching_center' }
+                                    : null
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white"
+                            >
+                              <option value="student">Student</option>
+                              <option value="creator">VIP Creator</option>
+                              <option value="coaching_center">Coaching Center</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">Custom Rate (₦)</label>
+                            <input
+                              type="number"
+                              placeholder="Default"
+                              value={directPartnerEdit.customRate}
+                              onChange={(e) =>
+                                setDirectPartnerEdit((prev) =>
+                                  prev ? { ...prev, customRate: e.target.value } : null
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white font-mono"
+                            />
+                          </div>
+
+                          {directPartnerEdit.partnerTier === 'coaching_center' && (
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">Settlement Mode</label>
+                              <select
+                                value={directPartnerEdit.settlementMode}
+                                onChange={(e) =>
+                                  setDirectPartnerEdit((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          settlementMode: e.target.value as 'online_code' | 'bulk_cash' | 'both',
+                                        }
+                                      : null
+                                  )
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white"
+                              >
+                                <option value="online_code">Online Code</option>
+                                <option value="bulk_cash">Bulk Cash</option>
+                                <option value="both">Both</option>
+                              </select>
+                            </div>
+                          )}
+
+                          {directPartnerEdit.accountLabel === 'organization' && (
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-gray-600 mb-1">Organization Name</label>
+                              <input
+                                type="text"
+                                value={directPartnerEdit.orgName}
+                                onChange={(e) =>
+                                  setDirectPartnerEdit((prev) =>
+                                    prev ? { ...prev, orgName: e.target.value } : null
+                                  )
+                                }
+                                placeholder="Center Name"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={savingDirectPartner}
+                          className="px-4 py-2 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer disabled:opacity-50"
+                        >
+                          {savingDirectPartner ? 'Saving...' : 'Save Account Partner Settings'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* 4 Monetization Stat Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

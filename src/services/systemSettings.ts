@@ -11,6 +11,7 @@ export interface SystemSettings {
   maintenance_auto_off_at: string | null
   auto_payout_enabled?: boolean
   auto_payout_max_amount?: number
+  auto_approve_org_signup?: boolean
   updated_at: string
 }
 

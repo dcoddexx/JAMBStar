@@ -164,24 +164,30 @@ export const TermsOfService: React.FC = () => {
           </ul>
         </section>
 
-        {/* Section 9: Affiliate & Referral Program Terms */}
+        {/* Section 9: Affiliate, Campus Creator & Coaching Center Partner Terms */}
         <section className="bg-white p-6 rounded-2xl border border-gray-200 shadow-2xs space-y-3">
           <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
             <span>9.</span>
-            <span>Affiliate & Referral Monetization Terms</span>
+            <span>Affiliate, Campus Creator &amp; Coaching Center Partner Terms</span>
           </h2>
           <p>
-            JAMBStar operates a tiered referral program allowing enrolled Pro candidates and educational ambassadors to earn commissions by recommending JAMBStar to new UTME candidates.
+            JAMBStar operates a tiered partner program supporting <strong>Individual</strong> accounts (Student Affiliates &amp; VIP Campus Creators) and <strong>Organization</strong> accounts (Coaching Centers, Tutorial Academies, &amp; Schools).
           </p>
           <ul className="list-disc pl-5 space-y-2 text-gray-700">
             <li>
-              <strong>Commission Structure:</strong> Referrers earn tiered rewards: <strong>₦250</strong> per verified Pro upgrade for Tier 1 (1–19 referrals), <strong>₦300</strong> for Tier 2 (20–49 referrals), and <strong>₦400</strong> for Tier 3 (50+ referrals). Commissions are credited only when a referred candidate successfully completes the ₦1,000 Pro upgrade verified by an atomic Paystack transaction ledger entry.
+              <strong>Account Labels &amp; Partner Approval:</strong> Accounts are labeled either <em>Individual</em> or <em>Organization</em> at registration or via in-app partner application. Organization / Coaching Center and VIP Campus Creator tiers require administrative verification and approval before custom rates or bulk tools activate (unless automatic organization onboarding is explicitly enabled).
             </li>
             <li>
-              <strong>Payout Minimum & Verification:</strong> Referral earnings can be withdrawn once an available balance reaches a minimum of <strong>₦500.00</strong>. Payouts are made exclusively to verified Nigerian commercial bank accounts matching the candidate's verified name via Paystack's bank resolution API.
+              <strong>Commission &amp; Milestone Structure:</strong> Student Affiliates earn ₦250 per verified Pro referral, unlocking ₦300/Pro at 5 referrals and ₦400/Pro at 10 referrals. Approved VIP Campus Creators earn ₦400–₦500/Pro plus milestone bonuses (₦2,500 at 25 Pro referrals and ₦5,000 at 50 Pro referrals). Approved Organizations earn ₦450–₦500/Pro.
             </li>
             <li>
-              <strong>Anti-Fraud & Self-Referral Prohibition:</strong> Self-referrals (creating alternate accounts to claim commissions), spamming, automated referral bots, or falsifying bank resolution data are strictly prohibited. Any detected abuse results in immediate forfeiture of accrued balances and termination of the offending account.
+              <strong>Bulk Cash Collection &amp; Remittance Verification:</strong> Organizations operating in <em>Bulk Cash Collection</em> mode collect the ₦1,000 Pro fee from students offline, retain their approved per-student commission upfront, and remit the net platform share with a valid bank transfer receipt/session ID. <strong>No student accounts are upgraded to Pro until net remittance is verified by an authorized admin</strong>, and bulk-settled students do not generate duplicate online wallet commissions.
+            </li>
+            <li>
+              <strong>Payout Minimums &amp; 48-Hour Bank Security Hold:</strong> Online wallet earnings may be withdrawn from <strong>₦500.00</strong> to verified Nigerian NUBAN bank accounts. Updating bank details triggers an automatic <strong>48-hour withdrawal security cooldown</strong> to prevent unauthorized account takeover payouts.
+            </li>
+            <li>
+              <strong>Anti-Fraud Prohibition:</strong> Self-referrals, fabricated bulk receipts, automated bots, or impersonating an educational institution result in immediate forfeiture of accrued balances and permanent account termination.
             </li>
           </ul>
         </section>

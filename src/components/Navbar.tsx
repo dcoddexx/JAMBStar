@@ -146,7 +146,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     try {
       const { data, error } = await supabase
         .from("profiles")
-        .select("role, full_name, avatar_url, gender, last_read_notices, can_process_payouts")
+        .select("role, full_name, avatar_url, gender, last_read_notices, can_process_payouts, can_manage_partners")
         .eq("id", userId)
         .maybeSingle();
 
@@ -168,7 +168,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         avatar_url: data?.avatar_url || null,
         gender: data?.gender === "female" ? "female" : "male",
         last_read_notices: data?.last_read_notices || null,
-        can_process_payouts: data?.can_process_payouts === true,
+        can_process_payouts: data?.can_process_payouts === true || data?.can_manage_partners === true,
       };
     } catch {
       return {

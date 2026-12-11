@@ -27,6 +27,8 @@ export const Landing: React.FC = () => {
   const [fullName, setFullName] = useState("");
   const [track, setTrack] = useState<AcademicTrack>("Science");
   const [gender, setGender] = useState<"male" | "female">("male");
+  const [accountLabel, setAccountLabel] = useState<"individual" | "organization">("individual");
+  const [organizationName, setOrganizationName] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -305,6 +307,10 @@ export const Landing: React.FC = () => {
     }
 
     if (mode === "signup") {
+      if (accountLabel === "organization" && organizationName.trim().length < 2) {
+        setErrorMessage("Please enter your Organization / Coaching Center name.");
+        return;
+      }
       if (referralMode === null) {
         setErrorMessage("Please select whether you have a referral code or choose 'No referral'.");
         return;
@@ -389,6 +395,9 @@ export const Landing: React.FC = () => {
               full_name: fullName.trim() || "Student Candidate",
               track,
               gender,
+              account_label: accountLabel,
+              organization_name:
+                accountLabel === "organization" ? organizationName.trim() : null,
               referral_code:
                 referralMode === "code" && referralCodeInput.trim()
                   ? referralCodeInput.trim().toUpperCase()
@@ -765,6 +774,74 @@ export const Landing: React.FC = () => {
               <form onSubmit={handleAuthSubmit} className="space-y-4">
                 {mode === "signup" && (
                   <>
+                    {/* Account Type / Label Selector */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        Account Type
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setAccountLabel("individual")}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                            accountLabel === "individual"
+                              ? "border-emerald-600 bg-emerald-50/80 ring-1 ring-emerald-500"
+                              : "border-gray-200 bg-white hover:border-gray-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-gray-900">👤 Individual</span>
+                            {accountLabel === "individual" && (
+                              <span className="text-[10px] font-bold text-emerald-700">Selected</span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-gray-500 mt-1 leading-snug">
+                            Student or Campus Creator — practice UTME CBT &amp; earn referral rewards
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setAccountLabel("organization")}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                            accountLabel === "organization"
+                              ? "border-indigo-600 bg-indigo-50/80 ring-1 ring-indigo-500"
+                              : "border-gray-200 bg-white hover:border-gray-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-gray-900">🏫 Organization</span>
+                            {accountLabel === "organization" && (
+                              <span className="text-[10px] font-bold text-indigo-700">Selected</span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-gray-500 mt-1 leading-snug">
+                            Coaching Center, School, or Tutorial Academy — institutional CBT &amp; partner program
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+
+                    {accountLabel === "organization" && (
+                      <div>
+                        <label
+                          htmlFor="organization-name"
+                          className="block text-xs font-semibold text-indigo-800 uppercase tracking-wider mb-1"
+                        >
+                          Organization / Center Name *
+                        </label>
+                        <input
+                          id="organization-name"
+                          type="text"
+                          required
+                          value={organizationName}
+                          onChange={(e) => setOrganizationName(e.target.value)}
+                          placeholder="e.g. Apex Scholars Tutorial Center"
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-indigo-300 bg-indigo-50/30 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                        />
+                      </div>
+                    )}
+
                     <div>
                       <label
                         htmlFor="full-name"

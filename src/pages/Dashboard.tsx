@@ -8,6 +8,7 @@ import {
   resolvePaystackAccount,
   generateUniqueReferralCode,
 } from '../services/monetization'
+import type { Database } from '../types/database'
 
 export interface Subject {
   id: string
@@ -110,7 +111,7 @@ export interface ReferralWithCandidate {
 export interface WalletTransactionData {
   id: string
   user_id: string
-  type: 'commission_credit' | 'withdrawal_debit' | 'withdrawal_refund'
+  type: 'commission_credit' | 'withdrawal_debit' | 'withdrawal_refund' | 'milestone_bonus'
   amount: number
   balance_before: number
   balance_after: number
@@ -121,6 +122,8 @@ export interface WalletTransactionData {
 }
 
 export type RenderableReferral = ReferralWithCandidate | (ReferralData & { candidate_name?: string })
+type PartnerApplicationRow = Database['public']['Tables']['partner_applications']['Row']
+type BulkSettlementBatchRow = Database['public']['Tables']['bulk_settlement_batches']['Row']
 
 type DashboardTab = 'cbt' | 'messages' | 'notices' | 'monetization'
 
@@ -167,6 +170,37 @@ export const Dashboard: React.FC = () => {
   const [detailedReferrals, setDetailedReferrals] = useState<ReferralWithCandidate[]>([])
   const [walletTransactions, setWalletTransactions] = useState<WalletTransactionData[]>([])
   const [loadingMonetization, setLoadingMonetization] = useState<boolean>(false)
+
+  // Account Label, Partner Tier, Creator Milestones & Organization Bulk Coaching State
+  const [accountLabel, setAccountLabel] = useState<'individual' | 'organization'>('individual')
+  const [partnerTier, setPartnerTier] = useState<'student' | 'creator' | 'coaching_center'>('student')
+  const [organizationName, setOrganizationName] = useState<string | null>(null)
+  const [coachingSettlementMode, setCoachingSettlementMode] = useState<'online_code' | 'bulk_cash' | 'both' | null>(null)
+  const [customCommissionRate, setCustomCommissionRate] = useState<number | null>(null)
+  const [creatorMilestonesAwarded, setCreatorMilestonesAwarded] = useState<string[]>([])
+  const [myPartnerApps, setMyPartnerApps] = useState<PartnerApplicationRow[]>([])
+  const [myBulkBatches, setMyBulkBatches] = useState<BulkSettlementBatchRow[]>([])
+
+  // Partner Application Form State
+  const [appTier, setAppTier] = useState<'creator' | 'coaching_center'>('creator')
+  const [appBrandName, setAppBrandName] = useState<string>('')
+  const [appSettlementMode, setAppSettlementMode] = useState<'online_code' | 'bulk_cash' | 'both'>('online_code')
+  const [appAudienceInfo, setAppAudienceInfo] = useState<string>('')
+  const [submittingApp, setSubmittingApp] = useState<boolean>(false)
+  const [appMessage, setAppMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  // Organization Bulk Cash Portal State
+  const [updatingSettlementMode, setUpdatingSettlementMode] = useState<boolean>(false)
+  const [bulkEmailsText, setBulkEmailsText] = useState<string>('')
+  const [bulkReceiptNote, setBulkReceiptNote] = useState<string>('')
+  const [bulkPreview, setBulkPreview] = useState<{
+    eligible_free_emails: string[]
+    already_pro_emails: string[]
+    unregistered_emails: string[]
+  } | null>(null)
+  const [previewingBulk, setPreviewingBulk] = useState<boolean>(false)
+  const [submittingBulk, setSubmittingBulk] = useState<boolean>(false)
+  const [bulkMessage, setBulkMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // Candidate Opt-In / Invitation Modal State
   const [showInviteModal, setShowInviteModal] = useState<boolean>(false)
@@ -353,7 +387,7 @@ export const Dashboard: React.FC = () => {
       // Read profile for greeting, subscription tier, and monetization fields
       const { data: profile } = await supabase
         .from('profiles')
-        .select('full_name, track, tier, is_pro, monetization_status, referral_code, current_reward_rate, pending_tier_offer, bank_name, bank_code, account_number, account_name, bank_details_updated_at, last_read_notices')
+        .select('full_name, track, tier, is_pro, monetization_status, referral_code, current_reward_rate, pending_tier_offer, account_label, partner_tier, organization_name, coaching_settlement_mode, custom_commission_rate, creator_milestones_awarded, bank_name, bank_code, account_number, account_name, bank_details_updated_at, last_read_notices')
         .eq('id', user.id)
         .maybeSingle()
 
@@ -382,11 +416,29 @@ export const Dashboard: React.FC = () => {
       if (profile?.referral_code) setReferralCode(profile.referral_code)
       if (profile?.current_reward_rate) setCurrentRewardRate(Number(profile.current_reward_rate) || 250)
       if (profile?.pending_tier_offer) setPendingTierOffer(Number(profile.pending_tier_offer))
+      if (profile?.account_label) setAccountLabel(profile.account_label)
+      if (profile?.partner_tier) setPartnerTier(profile.partner_tier)
+      if (profile?.organization_name !== undefined) setOrganizationName(profile.organization_name)
+      if (profile?.coaching_settlement_mode !== undefined) setCoachingSettlementMode(profile.coaching_settlement_mode)
+      if (profile?.custom_commission_rate !== undefined && profile.custom_commission_rate !== null) {
+        setCustomCommissionRate(Number(profile.custom_commission_rate))
+      }
+      if (Array.isArray(profile?.creator_milestones_awarded)) {
+        setCreatorMilestonesAwarded(profile.creator_milestones_awarded as string[])
+      }
       if (profile?.bank_name) setBankName(profile.bank_name)
       if (profile?.bank_code) setBankCode(profile.bank_code)
       if (profile?.account_number) setAccountNumber(profile.account_number)
       if (profile?.account_name) setAccountName(profile.account_name)
       if (profile?.bank_details_updated_at) setBankDetailsUpdatedAt(profile.bank_details_updated_at)
+
+      // Fetch own partner applications
+      const { data: ownApps } = await supabase
+        .from('partner_applications')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+      if (ownApps) setMyPartnerApps(ownApps as PartnerApplicationRow[])
 
       if (profile?.monetization_status === 'active') {
         fetchWalletAndMonetization(user.id)
@@ -665,10 +717,10 @@ export const Dashboard: React.FC = () => {
 
       if (txData) setWalletTransactions(txData as WalletTransactionData[])
 
-      // 5. Refresh current reward rate and milestone tier offer
+      // 5. Refresh current reward rate, partner config & milestone tier offer
       const { data: profRate } = await supabase
         .from('profiles')
-        .select('current_reward_rate, pending_tier_offer')
+        .select('current_reward_rate, pending_tier_offer, account_label, partner_tier, organization_name, coaching_settlement_mode, custom_commission_rate, creator_milestones_awarded')
         .eq('id', userId)
         .maybeSingle()
 
@@ -676,6 +728,24 @@ export const Dashboard: React.FC = () => {
       if (profRate?.pending_tier_offer !== undefined) {
         setPendingTierOffer(profRate.pending_tier_offer ? Number(profRate.pending_tier_offer) : null)
       }
+      if (profRate?.account_label) setAccountLabel(profRate.account_label)
+      if (profRate?.partner_tier) setPartnerTier(profRate.partner_tier)
+      if (profRate?.organization_name !== undefined) setOrganizationName(profRate.organization_name)
+      if (profRate?.coaching_settlement_mode !== undefined) setCoachingSettlementMode(profRate.coaching_settlement_mode)
+      if (profRate?.custom_commission_rate !== undefined) {
+        setCustomCommissionRate(profRate.custom_commission_rate ? Number(profRate.custom_commission_rate) : null)
+      }
+      if (Array.isArray(profRate?.creator_milestones_awarded)) {
+        setCreatorMilestonesAwarded(profRate.creator_milestones_awarded as string[])
+      }
+
+      // 6. Fetch organization bulk settlement batches if applicable
+      const { data: batchData } = await supabase
+        .from('bulk_settlement_batches')
+        .select('*')
+        .eq('center_user_id', userId)
+        .order('created_at', { ascending: false })
+      if (batchData) setMyBulkBatches(batchData as BulkSettlementBatchRow[])
     } catch (err) {
       console.warn('Error fetching monetization details:', err)
     } finally {
@@ -705,6 +775,145 @@ export const Dashboard: React.FC = () => {
       alert('Failed to accept tier offer: ' + e.message)
     } finally {
       setAcceptingOffer(false)
+    }
+  }
+
+  // Partner / Organization Application Handler
+  const handleSubmitPartnerApp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!currentUser) return
+    setAppMessage(null)
+    if (appBrandName.trim().length < 2) {
+      setAppMessage({ type: 'error', text: 'Please enter your brand, channel, or coaching center name.' })
+      return
+    }
+
+    setSubmittingApp(true)
+    try {
+      const requestedLabel = appTier === 'coaching_center' ? 'organization' : 'individual'
+      const { data, error } = await supabase.rpc('submit_partner_application', {
+        p_requested_label: requestedLabel,
+        p_requested_tier: appTier,
+        p_brand_name: appBrandName.trim(),
+        p_settlement_mode: appTier === 'coaching_center' ? appSettlementMode : null,
+        p_audience_info: appAudienceInfo.trim() || null,
+      })
+
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Could not submit application.')
+
+      setAppMessage({
+        type: 'success',
+        text: 'Application submitted! Our admin team will review your partner request shortly.',
+      })
+      setAppBrandName('')
+      setAppAudienceInfo('')
+      const { data: ownApps } = await supabase
+        .from('partner_applications')
+        .select('*')
+        .eq('user_id', currentUser.id)
+        .order('created_at', { ascending: false })
+      if (ownApps) setMyPartnerApps(ownApps as PartnerApplicationRow[])
+    } catch (err: unknown) {
+      const errObj = err as Error
+      setAppMessage({ type: 'error', text: errObj.message || 'Failed to submit application.' })
+    } finally {
+      setSubmittingApp(false)
+    }
+  }
+
+  // Organization Self-Service Settlement Mode Handler
+  const handleOrgSettlementModeChange = async (newMode: 'online_code' | 'bulk_cash' | 'both') => {
+    if (!currentUser) return
+    setUpdatingSettlementMode(true)
+    try {
+      const { data, error } = await supabase.rpc('org_update_settlement_mode', { p_mode: newMode })
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Could not update settlement mode.')
+      setCoachingSettlementMode(newMode)
+      setBulkMessage({
+        type: 'success',
+        text: `Settlement mode updated to ${newMode === 'online_code' ? 'Online Referral Code' : newMode === 'bulk_cash' ? 'Bulk Cash Collection' : 'Both (Online + Bulk Cash)'}.`,
+      })
+      setTimeout(() => setBulkMessage(null), 4000)
+    } catch (err: unknown) {
+      const errObj = err as Error
+      setBulkMessage({ type: 'error', text: errObj.message || 'Failed to update settlement mode.' })
+    } finally {
+      setUpdatingSettlementMode(false)
+    }
+  }
+
+  const parseEmailLines = (raw: string): string[] =>
+    Array.from(
+      new Set(
+        raw
+          .split(/[\n,;]+/)
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => s.includes('@'))
+      )
+    )
+
+  const handlePreviewBulkEmails = async () => {
+    const emails = parseEmailLines(bulkEmailsText)
+    if (emails.length === 0) {
+      setBulkMessage({ type: 'error', text: 'Please paste at least one valid student email address.' })
+      return
+    }
+    setPreviewingBulk(true)
+    setBulkMessage(null)
+    try {
+      const { data, error } = await supabase.rpc('preview_bulk_student_emails', { p_emails: emails })
+      if (error) throw error
+      setBulkPreview({
+        eligible_free_emails: (data?.eligible_free_emails as string[]) || [],
+        already_pro_emails: (data?.already_pro_emails as string[]) || [],
+        unregistered_emails: (data?.unregistered_emails as string[]) || [],
+      })
+    } catch (err: unknown) {
+      const errObj = err as Error
+      setBulkMessage({ type: 'error', text: errObj.message || 'Failed to verify student emails.' })
+    } finally {
+      setPreviewingBulk(false)
+    }
+  }
+
+  const handleSubmitBulkCashBatch = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!currentUser) return
+    const emails = parseEmailLines(bulkEmailsText)
+    if (emails.length === 0) {
+      setBulkMessage({ type: 'error', text: 'Please paste student email addresses first.' })
+      return
+    }
+    if (bulkReceiptNote.trim().length < 4) {
+      setBulkMessage({ type: 'error', text: 'Please enter a valid Bank Transfer Receipt / Session ID (min 4 characters).' })
+      return
+    }
+
+    setSubmittingBulk(true)
+    setBulkMessage(null)
+    try {
+      const { data, error } = await supabase.rpc('org_submit_bulk_cash_batch', {
+        p_student_emails: emails,
+        p_receipt_note: bulkReceiptNote.trim(),
+      })
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to submit bulk batch.')
+
+      setBulkMessage({
+        type: 'success',
+        text: `Batch submitted for ${data.student_count} student(s) (Net Remittance: ₦${Number(data.net_remitted_to_platform || 0).toLocaleString()}). Pending admin verification.`,
+      })
+      setBulkEmailsText('')
+      setBulkReceiptNote('')
+      setBulkPreview(null)
+      fetchWalletAndMonetization(currentUser.id)
+    } catch (err: unknown) {
+      const errObj = err as Error
+      setBulkMessage({ type: 'error', text: errObj.message || 'Failed to submit bulk batch.' })
+    } finally {
+      setSubmittingBulk(false)
     }
   }
 
@@ -2477,7 +2686,267 @@ export const Dashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* Milestone Progress Tracker */}
+              {/* Organization / Coaching Center Portal */}
+              {accountLabel === 'organization' && partnerTier === 'coaching_center' && (() => {
+                const orgRate = customCommissionRate ?? currentRewardRate ?? 450
+                const eligibleCount = bulkPreview?.eligible_free_emails.length ?? 0
+                const grossCollected = eligibleCount * 1000
+                const centerRetained = eligibleCount * orgRate
+                const netRemitted = Math.max(0, grossCollected - centerRetained)
+
+                return (
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border-2 border-indigo-200 shadow-2xs space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-800">
+                          🏫 Organization • Coaching Center Portal
+                        </div>
+                        <h3 className="text-lg sm:text-xl font-black text-gray-900 mt-1">
+                          {organizationName || currentUser?.full_name || 'Coaching Center Partner'}
+                        </h3>
+                        <p className="text-xs text-gray-500">
+                          Approved Partner Rate: <strong className="font-mono text-indigo-700">₦{orgRate} / Pro Student</strong>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: 'online_code', label: '🔗 Online Code' },
+                            { id: 'bulk_cash', label: '💵 Bulk Cash' },
+                            { id: 'both', label: '⚡ Both Modes' },
+                          ] as const
+                        ).map((modeOpt) => (
+                          <button
+                            key={modeOpt.id}
+                            type="button"
+                            disabled={updatingSettlementMode}
+                            onClick={() => handleOrgSettlementModeChange(modeOpt.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50 ${
+                              coachingSettlementMode === modeOpt.id
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                            }`}
+                          >
+                            {modeOpt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {bulkMessage && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-medium ${
+                          bulkMessage.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        {bulkMessage.text}
+                      </div>
+                    )}
+
+                    {(coachingSettlementMode === 'bulk_cash' || coachingSettlementMode === 'both') && (
+                      <form onSubmit={handleSubmitBulkCashBatch} className="space-y-4 bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200">
+                        <div>
+                          <h4 className="text-sm font-bold text-gray-900">
+                            Bulk Student Activation &amp; Cash Remittance
+                          </h4>
+                          <p className="text-xs text-gray-600 mt-0.5">
+                            Collect ₦1,000/student offline, keep your ₦{orgRate}/student share upfront, and remit ₦{1000 - orgRate}/student to JAMBStar. Paste registered student emails below (one per line or comma-separated).
+                          </p>
+                        </div>
+
+                        <textarea
+                          rows={4}
+                          value={bulkEmailsText}
+                          onChange={(e) => {
+                            setBulkEmailsText(e.target.value)
+                            setBulkPreview(null)
+                          }}
+                          placeholder="student1@gmail.com&#10;student2@yahoo.com&#10;student3@gmail.com"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handlePreviewBulkEmails}
+                            disabled={previewingBulk}
+                            className="px-4 py-2 rounded-xl text-xs font-bold bg-white border border-indigo-300 text-indigo-700 hover:bg-indigo-50 cursor-pointer disabled:opacity-50"
+                          >
+                            {previewingBulk ? 'Verifying...' : '🔍 Verify Registered Emails'}
+                          </button>
+                          {bulkPreview && (
+                            <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800">
+                                ✓ {bulkPreview.eligible_free_emails.length} Eligible Free
+                              </span>
+                              <span className="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-800">
+                                Already Pro: {bulkPreview.already_pro_emails.length}
+                              </span>
+                              <span className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800">
+                                Unregistered: {bulkPreview.unregistered_emails.length}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {bulkPreview && eligibleCount > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-white border border-indigo-200 text-xs">
+                            <div>
+                              <span className="text-gray-500 block">Gross Collected ({eligibleCount} × ₦1,000)</span>
+                              <span className="font-black font-mono text-gray-900 text-sm">₦{grossCollected.toLocaleString()}</span>
+                            </div>
+                            <div>
+                              <span className="text-gray-500 block">Your Share Kept Upfront</span>
+                              <span className="font-black font-mono text-emerald-700 text-sm">₦{centerRetained.toLocaleString()}</span>
+                            </div>
+                            <div>
+                              <span className="text-gray-500 block">Net Remittance to JAMBStar</span>
+                              <span className="font-black font-mono text-indigo-700 text-sm">₦{netRemitted.toLocaleString()}</span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                          <div className="flex-1">
+                            <label className="block text-[11px] font-bold text-gray-700 uppercase mb-1">
+                              Bank Transfer Receipt / Session ID *
+                            </label>
+                            <input
+                              type="text"
+                              value={bulkReceiptNote}
+                              onChange={(e) => setBulkReceiptNote(e.target.value)}
+                              placeholder="e.g. NIP-20261211-8842 or GTB Ref"
+                              className="w-full px-3.5 py-2 rounded-xl border border-gray-300 bg-white text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                              required
+                              minLength={4}
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={submittingBulk}
+                            className="px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            {submittingBulk ? 'Submitting Batch...' : 'Submit Batch for Pro Activation'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {myBulkBatches.length > 0 && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                          My Bulk Settlement Batches ({myBulkBatches.length})
+                        </h4>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[540px] text-left text-xs">
+                            <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] border-b border-gray-200">
+                              <tr>
+                                <th className="py-2 px-3">Date</th>
+                                <th className="py-2 px-3">Students</th>
+                                <th className="py-2 px-3">Net Remitted</th>
+                                <th className="py-2 px-3">Receipt</th>
+                                <th className="py-2 px-3">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {myBulkBatches.map((b) => (
+                                <tr key={b.id}>
+                                  <td className="py-2.5 px-3 font-mono text-[11px] text-gray-500">
+                                    {new Date(b.created_at).toLocaleDateString('en-GB')}
+                                  </td>
+                                  <td className="py-2.5 px-3 font-bold text-gray-900">
+                                    {b.student_count} students
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono font-bold text-indigo-700">
+                                    ₦{Number(b.net_remitted_to_platform).toLocaleString()}
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono text-[11px] text-gray-600">
+                                    {b.payment_receipt_note}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                        b.status === 'approved'
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : b.status === 'rejected'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      {b.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
+
+              {/* VIP Campus Creator Milestone Tracker */}
+              {partnerTier === 'creator' && (() => {
+                const effectiveRate = customCommissionRate ?? currentRewardRate ?? 400
+                const completedCount = referrals.filter((r) => r.status === 'completed').length
+                const pct25 = Math.min(100, Math.round((completedCount / 25) * 100))
+                const pct50 = Math.min(100, Math.round((completedCount / 50) * 100))
+                const got25 = creatorMilestonesAwarded.includes('creator_25')
+                const got50 = creatorMilestonesAwarded.includes('creator_50')
+
+                return (
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border-2 border-purple-200 shadow-2xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-100 text-purple-800">
+                          🌟 VIP Campus Creator Partner
+                        </span>
+                        <div className="text-lg font-black text-gray-900 flex items-center gap-2 mt-1">
+                          <span>Active Creator Rate:</span>
+                          <span className="font-mono text-purple-700 bg-purple-50 px-2.5 py-0.5 rounded-lg border border-purple-200">
+                            ₦{effectiveRate} / Pro Upgrade
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-xs font-mono text-gray-600">
+                        Verified Pro Referrals: <strong>{completedCount}</strong>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                      <div className="p-4 rounded-xl border border-purple-200 bg-purple-50/40 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span className="text-purple-900">Milestone 1: 25 Pro Referrals</span>
+                          <span className="text-purple-700">{got25 ? '✓ Unlocked (+₦2,500 & ₦450/Pro)' : `${completedCount}/25`}</span>
+                        </div>
+                        <div className="w-full h-2.5 bg-purple-100 rounded-full overflow-hidden">
+                          <div className="h-full bg-purple-600 transition-all" style={{ width: `${pct25}%` }} />
+                        </div>
+                        <p className="text-[11px] text-gray-600">Unlocks +₦2,500 cash bonus &amp; upgrades rate to ₦450/Pro.</p>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span className="text-amber-900">Milestone 2: 50 Pro Referrals</span>
+                          <span className="text-amber-700">{got50 ? '✓ Unlocked (+₦5,000 & ₦500/Pro)' : `${completedCount}/50`}</span>
+                        </div>
+                        <div className="w-full h-2.5 bg-amber-100 rounded-full overflow-hidden">
+                          <div className="h-full bg-amber-500 transition-all" style={{ width: `${pct50}%` }} />
+                        </div>
+                        <p className="text-[11px] text-gray-600">Unlocks +₦5,000 cash bonus &amp; upgrades rate to ₦500/Pro.</p>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {/* Standard Student Milestone Progress Tracker */}
+              {partnerTier === 'student' && (
               <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200 shadow-2xs space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -2521,6 +2990,7 @@ export const Dashboard: React.FC = () => {
                   </div>
                 </div>
               </div>
+              )}
 
               {/* 4 Stat Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2786,6 +3256,7 @@ export const Dashboard: React.FC = () => {
                     <div className="divide-y divide-gray-100 max-h-72 overflow-y-auto">
                       {(detailedReferrals.length > 0 ? detailedReferrals : referrals).map((r: RenderableReferral) => {
                         const isCompleted = r.status === 'completed'
+                        const isBulkSettled = r.status === 'bulk_cash_settled'
                         return (
                           <div key={r.id} className="py-3 flex items-center justify-between text-xs">
                             <div className="space-y-0.5">
@@ -2793,7 +3264,11 @@ export const Dashboard: React.FC = () => {
                                 {r.candidate_name || 'Candidate'}
                               </div>
                               <div className="text-[11px] text-gray-500">
-                                {isCompleted ? 'Candidate Pro Upgrade' : 'Candidate Free Registration'}
+                                {isBulkSettled
+                                  ? 'Bulk Cash Pro Activation'
+                                  : isCompleted
+                                  ? 'Candidate Pro Upgrade'
+                                  : 'Candidate Free Registration'}
                               </div>
                               <div className="text-[10px] text-gray-400 font-mono">
                                 {new Date(r.created_at).toLocaleDateString('en-GB', {
@@ -2804,17 +3279,27 @@ export const Dashboard: React.FC = () => {
                               </div>
                             </div>
                             <div className="text-right space-y-1">
-                              <div className={`font-mono font-bold ${isCompleted ? 'text-emerald-700' : 'text-gray-400'}`}>
-                                {isCompleted ? `+₦${(r.reward_amount || currentRewardRate).toLocaleString()}` : '₦0.00'}
+                              <div className={`font-mono font-bold ${isCompleted ? 'text-emerald-700' : isBulkSettled ? 'text-indigo-700' : 'text-gray-400'}`}>
+                                {isBulkSettled
+                                  ? `₦${(r.reward_amount || customCommissionRate || 450).toLocaleString()} (Kept Upfront)`
+                                  : isCompleted
+                                  ? `+₦${(r.reward_amount || currentRewardRate).toLocaleString()}`
+                                  : '₦0.00'}
                               </div>
                               <span
                                 className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                                  isCompleted
+                                  isBulkSettled
+                                    ? 'bg-indigo-100 text-indigo-800'
+                                    : isCompleted
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
-                                {isCompleted ? 'Pro Subscribed — Credited' : 'Signed Up (Free) — Awaiting Pro'}
+                                {isBulkSettled
+                                  ? 'Bulk Cash Settled'
+                                  : isCompleted
+                                  ? 'Pro Subscribed — Credited'
+                                  : 'Signed Up (Free) — Awaiting Pro'}
                               </span>
                             </div>
                           </div>
@@ -2860,7 +3345,10 @@ export const Dashboard: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {walletTransactions.map((tx) => {
-                          const isCredit = tx.type === 'commission_credit' || tx.type === 'withdrawal_refund'
+                          const isCredit =
+                            tx.type === 'commission_credit' ||
+                            tx.type === 'withdrawal_refund' ||
+                            tx.type === 'milestone_bonus'
                           return (
                             <tr key={tx.id} className="hover:bg-gray-50/60 transition-colors">
                               <td className="py-3 px-3 font-mono text-[11px] text-gray-500 whitespace-nowrap">
@@ -2907,6 +3395,139 @@ export const Dashboard: React.FC = () => {
               </div>
             </>
           ))}
+
+          {/* Partner / Organization Application Card (for Individual/Student accounts not yet upgraded) */}
+          {partnerTier === 'student' && (
+            <div className="bg-white p-6 sm:p-8 rounded-2xl border border-indigo-200 shadow-2xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+                <div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    🤝 Partner Program Upgrade
+                  </span>
+                  <h3 className="text-lg font-extrabold text-gray-900 mt-1">
+                    Apply as a VIP Campus Creator or Organization / Coaching Center
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Earn ₦400–₦500 per Pro student, unlock ₦2,500/₦5,000 Creator bonuses, or activate students in bulk for your tutorial center.
+                  </p>
+                </div>
+              </div>
+
+              {myPartnerApps.some((a) => a.status === 'pending') ? (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <span>⏳</span>
+                    <span>Partnership Application Under Review</span>
+                  </div>
+                  <p>
+                    You have a pending application for{' '}
+                    <strong>{myPartnerApps.find((a) => a.status === 'pending')?.organization_or_brand_name}</strong>.
+                    Our admin team will review and activate your partner tier shortly.
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmitPartnerApp} className="space-y-4">
+                  {appMessage && (
+                    <div
+                      className={`p-3 rounded-xl border text-xs font-medium ${
+                        appMessage.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {appMessage.text}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setAppTier('creator')}
+                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                        appTier === 'creator'
+                          ? 'border-purple-600 bg-purple-50/70 ring-1 ring-purple-500'
+                          : 'border-gray-200 bg-white hover:border-gray-300'
+                      }`}
+                    >
+                      <div className="font-bold text-xs text-gray-900">🌟 VIP Campus Creator (Individual)</div>
+                      <p className="text-[11px] text-gray-600 mt-1">
+                        ₦400–₦500/Pro + ₦2,500 bonus at 25 referrals &amp; ₦5,000 bonus at 50 referrals.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setAppTier('coaching_center')}
+                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                        appTier === 'coaching_center'
+                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-500'
+                          : 'border-gray-200 bg-white hover:border-gray-300'
+                      }`}
+                    >
+                      <div className="font-bold text-xs text-gray-900">🏫 Organization / Coaching Center</div>
+                      <p className="text-[11px] text-gray-600 mt-1">
+                        ₦450–₦500/Pro with Online Referral Code or Bulk Cash Collection for your students.
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 uppercase mb-1">
+                        {appTier === 'coaching_center' ? 'Organization / Center Name *' : 'Creator / Brand Name *'}
+                      </label>
+                      <input
+                        type="text"
+                        value={appBrandName}
+                        onChange={(e) => setAppBrandName(e.target.value)}
+                        placeholder={appTier === 'coaching_center' ? 'e.g. Excellence Tutorial Academy' : 'e.g. @UTMEWithTunde'}
+                        className="w-full px-3.5 py-2 rounded-xl border border-gray-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 uppercase mb-1">
+                        {appTier === 'coaching_center' ? 'Location / Student Population' : 'Social Page / Audience Info'}
+                      </label>
+                      <input
+                        type="text"
+                        value={appAudienceInfo}
+                        onChange={(e) => setAppAudienceInfo(e.target.value)}
+                        placeholder={appTier === 'coaching_center' ? 'e.g. Ikeja, Lagos • ~150 students' : 'e.g. TikTok/YouTube link or WhatsApp channel'}
+                        className="w-full px-3.5 py-2 rounded-xl border border-gray-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  </div>
+
+                  {appTier === 'coaching_center' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 uppercase mb-1">
+                        Preferred Settlement Mode
+                      </label>
+                      <select
+                        value={appSettlementMode}
+                        onChange={(e) => setAppSettlementMode(e.target.value as 'online_code' | 'bulk_cash' | 'both')}
+                        className="w-full sm:w-80 px-3.5 py-2 rounded-xl border border-gray-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="online_code">Online Referral Code (Students pay online)</option>
+                        <option value="bulk_cash">Bulk Cash Collection (Collect &amp; remit net)</option>
+                        <option value="both">Both (Online Code + Bulk Cash)</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submittingApp}
+                    className="px-6 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {submittingApp ? 'Submitting Application...' : 'Submit Partner Application →'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       )}
 

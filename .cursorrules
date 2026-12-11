@@ -1,0 +1,5 @@
+# JAMBStar Workspace Agent Rules
+- Always read `JAMBSTAR_SYSTEM_BLUEPRINT.txt` before making architectural, database, or feature changes.
+- Whenever any feature, migration, Edge Function, RPC, route, or permission is added or modified, update `JAMBSTAR_SYSTEM_BLUEPRINT.txt` to keep the inventory, status tags, and architectural decisions current.
+- Never commit or push `JAMBSTAR_SYSTEM_BLUEPRINT.txt` (it is gitignored for internal continuity).
+- Preserve all existing security, AdSense (`public/ads.txt`, `vercel.json`, `scripts/prerender.mjs`), 2FA, audit logging, and mobile responsive UI features.

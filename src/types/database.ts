@@ -27,7 +27,14 @@ export interface Database {
           can_view_monetization?: boolean
           can_manage_maintenance?: boolean
           can_process_payouts?: boolean
+          can_manage_partners?: boolean
           paystack_recipient_code?: string | null
+          account_label?: 'individual' | 'organization'
+          partner_tier?: 'student' | 'creator' | 'coaching_center'
+          organization_name?: string | null
+          coaching_settlement_mode?: 'online_code' | 'bulk_cash' | 'both' | null
+          custom_commission_rate?: number | null
+          creator_milestones_awarded?: string[]
           monetization_status: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at: string | null
           referral_code: string | null
@@ -398,7 +405,7 @@ export interface Database {
           referrer_id: string
           referred_id: string
           reward_amount: number
-          status: 'pending' | 'completed' | 'cancelled'
+          status: 'pending' | 'completed' | 'cancelled' | 'bulk_cash_settled'
           payment_reference: string | null
           created_at: string
         }
@@ -407,7 +414,7 @@ export interface Database {
           referrer_id: string
           referred_id: string
           reward_amount?: number
-          status?: 'pending' | 'completed' | 'cancelled'
+          status?: 'pending' | 'completed' | 'cancelled' | 'bulk_cash_settled'
           payment_reference?: string | null
           created_at?: string
         }
@@ -416,7 +423,7 @@ export interface Database {
           referrer_id?: string
           referred_id?: string
           reward_amount?: number
-          status?: 'pending' | 'completed' | 'cancelled'
+          status?: 'pending' | 'completed' | 'cancelled' | 'bulk_cash_settled'
           payment_reference?: string | null
           created_at?: string
         }
@@ -493,7 +500,7 @@ export interface Database {
         Row: {
           id: string
           payout_id: string | null
-          type: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED'
+          type: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED' | 'PARTNER_APPLICATION' | 'BULK_BATCH_SUBMITTED'
           title: string
           message: string
           severity: 'warning' | 'critical' | 'info'
@@ -508,7 +515,7 @@ export interface Database {
         Insert: {
           id?: string
           payout_id?: string | null
-          type: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED'
+          type: 'PAYOUT_LOW_BALANCE' | 'PAYOUT_PENDING_REVIEW' | 'PAYOUT_FAILED' | 'PARTNER_APPLICATION' | 'BULK_BATCH_SUBMITTED'
           title: string
           message: string
           severity?: 'warning' | 'critical' | 'info'
@@ -545,6 +552,7 @@ export interface Database {
           maintenance_auto_off_at: string | null
           auto_payout_enabled?: boolean
           auto_payout_max_amount?: number
+          auto_approve_org_signup?: boolean
           updated_at: string
         }
         Insert: {
@@ -555,6 +563,7 @@ export interface Database {
           maintenance_auto_off_at?: string | null
           auto_payout_enabled?: boolean
           auto_payout_max_amount?: number
+          auto_approve_org_signup?: boolean
           updated_at?: string
         }
         Update: {
@@ -565,6 +574,7 @@ export interface Database {
           maintenance_auto_off_at?: string | null
           auto_payout_enabled?: boolean
           auto_payout_max_amount?: number
+          auto_approve_org_signup?: boolean
           updated_at?: string
         }
       }
@@ -607,7 +617,7 @@ export interface Database {
         Row: {
           id: string
           user_id: string
-          type: 'commission_credit' | 'withdrawal_debit' | 'withdrawal_refund'
+          type: 'commission_credit' | 'withdrawal_debit' | 'withdrawal_refund' | 'milestone_bonus'
           amount: number
           balance_before: number
           balance_after: number
@@ -619,7 +629,7 @@ export interface Database {
         Insert: {
           id?: string
           user_id: string
-          type: 'commission_credit' | 'withdrawal_debit' | 'withdrawal_refund'
+          type: 'commission_credit' | 'withdrawal_debit' | 'withdrawal_refund' | 'milestone_bonus'
           amount: number
           balance_before: number
           balance_after: number
@@ -760,6 +770,118 @@ export interface Database {
           request_count?: number
         }
       }
+      partner_applications: {
+        Row: {
+          id: string
+          user_id: string
+          requested_label: 'individual' | 'organization'
+          requested_tier: 'creator' | 'coaching_center'
+          organization_or_brand_name: string
+          preferred_settlement_mode: 'online_code' | 'bulk_cash' | 'both' | null
+          audience_info: string | null
+          status: 'pending' | 'approved' | 'rejected'
+          admin_note: string | null
+          reviewed_by: string | null
+          reviewed_by_email: string | null
+          reviewed_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          requested_label: 'individual' | 'organization'
+          requested_tier: 'creator' | 'coaching_center'
+          organization_or_brand_name: string
+          preferred_settlement_mode?: 'online_code' | 'bulk_cash' | 'both' | null
+          audience_info?: string | null
+          status?: 'pending' | 'approved' | 'rejected'
+          admin_note?: string | null
+          reviewed_by?: string | null
+          reviewed_by_email?: string | null
+          reviewed_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          requested_label?: 'individual' | 'organization'
+          requested_tier?: 'creator' | 'coaching_center'
+          organization_or_brand_name?: string
+          preferred_settlement_mode?: 'online_code' | 'bulk_cash' | 'both' | null
+          audience_info?: string | null
+          status?: 'pending' | 'approved' | 'rejected'
+          admin_note?: string | null
+          reviewed_by?: string | null
+          reviewed_by_email?: string | null
+          reviewed_at?: string | null
+          created_at?: string
+        }
+      }
+      bulk_settlement_batches: {
+        Row: {
+          id: string
+          center_user_id: string
+          center_email: string
+          organization_name: string | null
+          student_count: number
+          rate_per_student: number
+          gross_collected: number
+          center_commission_retained: number
+          net_remitted_to_platform: number
+          payment_receipt_note: string
+          student_emails: string[]
+          upgraded_emails: string[]
+          skipped_emails: string[]
+          status: 'pending' | 'approved' | 'rejected'
+          admin_note: string | null
+          processed_by: string | null
+          processed_by_email: string | null
+          processed_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          center_user_id: string
+          center_email: string
+          organization_name?: string | null
+          student_count: number
+          rate_per_student: number
+          gross_collected: number
+          center_commission_retained: number
+          net_remitted_to_platform: number
+          payment_receipt_note: string
+          student_emails: string[]
+          upgraded_emails?: string[]
+          skipped_emails?: string[]
+          status?: 'pending' | 'approved' | 'rejected'
+          admin_note?: string | null
+          processed_by?: string | null
+          processed_by_email?: string | null
+          processed_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          center_user_id?: string
+          center_email?: string
+          organization_name?: string | null
+          student_count?: number
+          rate_per_student?: number
+          gross_collected?: number
+          center_commission_retained?: number
+          net_remitted_to_platform?: number
+          payment_receipt_note?: string
+          student_emails?: string[]
+          upgraded_emails?: string[]
+          skipped_emails?: string[]
+          status?: 'pending' | 'approved' | 'rejected'
+          admin_note?: string | null
+          processed_by?: string | null
+          processed_by_email?: string | null
+          processed_at?: string | null
+          created_at?: string
+        }
+      }
     }
     Functions: {
       validate_referral_code: {
@@ -873,6 +995,95 @@ export interface Database {
           success: boolean
           status?: string
           processed_by_email?: string
+          message?: string
+        }
+      }
+      submit_partner_application: {
+        Args: {
+          p_requested_label: 'individual' | 'organization'
+          p_requested_tier: 'creator' | 'coaching_center'
+          p_brand_name: string
+          p_settlement_mode?: string | null
+          p_audience_info?: string | null
+        }
+        Returns: {
+          success: boolean
+          application_id?: string
+          message?: string
+        }
+      }
+      review_partner_application: {
+        Args: {
+          p_application_id: string
+          p_decision: 'approved' | 'rejected'
+          p_custom_rate?: number | null
+          p_settlement_mode?: string | null
+          p_admin_note?: string | null
+        }
+        Returns: {
+          success: boolean
+          decision?: string
+          message?: string
+        }
+      }
+      admin_update_account_partner_settings: {
+        Args: {
+          p_user_id: string
+          p_account_label: 'individual' | 'organization'
+          p_partner_tier: 'student' | 'creator' | 'coaching_center'
+          p_custom_rate?: number | null
+          p_settlement_mode?: string | null
+          p_organization_name?: string | null
+        }
+        Returns: {
+          success: boolean
+          message?: string
+        }
+      }
+      org_update_settlement_mode: {
+        Args: {
+          p_mode: 'online_code' | 'bulk_cash' | 'both'
+        }
+        Returns: {
+          success: boolean
+          mode?: string
+          message?: string
+        }
+      }
+      preview_bulk_student_emails: {
+        Args: {
+          p_emails: string[]
+        }
+        Returns: {
+          success: boolean
+          eligible_free_emails: string[]
+          already_pro_emails: string[]
+          unregistered_emails: string[]
+        }
+      }
+      org_submit_bulk_cash_batch: {
+        Args: {
+          p_student_emails: string[]
+          p_receipt_note: string
+        }
+        Returns: {
+          success: boolean
+          batch_id?: string
+          student_count?: number
+          net_remitted_to_platform?: number
+          message?: string
+        }
+      }
+      admin_process_bulk_cash_batch: {
+        Args: {
+          p_batch_id: string
+          p_decision: 'approved' | 'rejected'
+          p_admin_note?: string | null
+        }
+        Returns: {
+          success: boolean
+          decision?: string
+          upgraded_count?: number
           message?: string
         }
       }

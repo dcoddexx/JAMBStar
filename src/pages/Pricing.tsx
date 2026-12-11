@@ -458,6 +458,86 @@ export const Pricing: React.FC = () => {
         </div>
       </div>
 
+      {/* Partner & Institutional Reward Packages */}
+      <section className="max-w-5xl mx-auto space-y-6">
+        <div className="text-center space-y-2">
+          <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200 inline-block">
+            Partner &amp; Institutional Programs
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-black text-gray-900">
+            Partner &amp; Institutional Reward Packages
+          </h2>
+          <p className="text-xs sm:text-sm text-gray-600 max-w-2xl mx-auto">
+            Whether you are an individual UTME student, a campus content creator, or a tutorial/coaching center, JAMBStar rewards your impact transparently.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Student Affiliate */}
+          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-2xs space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Individual • Student
+              </span>
+              <span className="text-lg">🎓</span>
+            </div>
+            <div>
+              <h3 className="text-lg font-extrabold text-gray-900">Student Affiliate</h3>
+              <div className="text-2xl font-black font-mono text-emerald-700 mt-1">
+                ₦250 – ₦400 <span className="text-xs font-sans font-semibold text-gray-500">/ Pro</span>
+              </div>
+            </div>
+            <ul className="space-y-2 text-xs text-gray-600">
+              <li>✓ Starts at ₦250 per verified Pro referral</li>
+              <li>✓ Unlocks ₦300/Pro at 5 referrals &amp; ₦400/Pro at 10</li>
+              <li>✓ Minimum withdrawal of ₦500 via Paystack or bank</li>
+            </ul>
+          </div>
+
+          {/* VIP Campus Creator */}
+          <div className="bg-white rounded-2xl border-2 border-purple-300 p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                Individual • VIP Creator
+              </span>
+              <span className="text-lg">🌟</span>
+            </div>
+            <div>
+              <h3 className="text-lg font-extrabold text-gray-900">VIP Campus Creator</h3>
+              <div className="text-2xl font-black font-mono text-purple-700 mt-1">
+                ₦400 – ₦500 <span className="text-xs font-sans font-semibold text-gray-500">/ Pro</span>
+              </div>
+            </div>
+            <ul className="space-y-2 text-xs text-gray-600">
+              <li>✓ Starts at ₦400/Pro upon partner approval</li>
+              <li>✓ +₦2,500 cash bonus &amp; ₦450/Pro rate at 25 referrals</li>
+              <li>✓ +₦5,000 cash bonus &amp; ₦500/Pro rate at 50 referrals</li>
+            </ul>
+          </div>
+
+          {/* Coaching Center / Organization */}
+          <div className="bg-white rounded-2xl border-2 border-indigo-400 p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                Organization • Center
+              </span>
+              <span className="text-lg">🏫</span>
+            </div>
+            <div>
+              <h3 className="text-lg font-extrabold text-gray-900">Coaching Center / School</h3>
+              <div className="text-2xl font-black font-mono text-indigo-700 mt-1">
+                ₦450 – ₦500 <span className="text-xs font-sans font-semibold text-gray-500">/ Pro</span>
+              </div>
+            </div>
+            <ul className="space-y-2 text-xs text-gray-600">
+              <li>✓ Dedicated Organization label &amp; partner portal</li>
+              <li>✓ Flexible Online Referral Code OR Bulk Cash Collection</li>
+              <li>✓ Bulk Cash: keep your share upfront &amp; remit net balance</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
       {/* Pricing & Payment FAQ Section */}
       <div className="max-w-4xl mx-auto space-y-6 pt-4">
         <div className="text-center space-y-2">
