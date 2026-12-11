@@ -1093,7 +1093,7 @@ export const STUDY_GUIDES: StudyGuide[] = [
       {
         heading: '3. Mastering Moral Application Questions',
         content: [
-          'Nearly 30% of UTME Religious Studies questions ask "What lesson does this passage teach modern Nigerian leaders or youth?" Always select the option grounded directly in the text’s central virtue—such as accountability, humility, justice, or religious tolerance.',
+          'Nearly 30% of UTME Religious Studies questions ask "What lesson does this passage teach modern Nigerian leaders or youth?" Always select the option grounded directly in the text’s central virtue, such as accountability, humility, justice, or religious tolerance.',
         ],
       },
     ],
@@ -1148,7 +1148,7 @@ export const STUDY_GUIDES: StudyGuide[] = [
     excerpt: 'Learn how to solve map scale conversions, gradient problems, landform identification from contours, atmospheric pressure belts, and Nigerian vegetation/mineral distribution in UTME Geography.',
     metaDescription: 'JAMB UTME Geography study guide covering topographic map reading, scale and gradient calculations, climatology, landforms, and Nigerian regional geography with solved questions.',
     keyTakeaways: [
-      'Map reading and practical geography account for roughly 25% of UTME Geography questions—never skip scale and gradient drills.',
+      'Map reading and practical geography account for roughly 25% of UTME Geography questions, never skip scale and gradient drills.',
       'Closely spaced contours indicate steep slopes; widely spaced contours indicate gentle slopes; V-shaped contours pointing uphill indicate river valleys.',
       'Nigeria’s climate is governed by the seasonal migration of the Inter-Tropical Discontinuity (ITD) between moist Tropical Maritime (mT) and dry Tropical Continental (cT) air masses.',
       'Memorize key Nigerian mineral belts: Coal (Enugu), Tin/Columbite (Jos Plateau), Limestone (Ewekoro/Nkalagu/Sokoto), Crude Oil (Niger Delta).',
@@ -1244,7 +1244,7 @@ export const STUDY_GUIDES: StudyGuide[] = [
       {
         heading: '1. Soil Science, Horizons & Nutrient Cycling',
         content: [
-          'A typical soil profile consists of Horizon A (topsoil rich in organic matter/humus), Horizon B (subsoil where leached minerals accumulate—illuviation), Horizon C (weathered parent material), and Horizon D (unweathered bedrock).',
+          'A typical soil profile consists of Horizon A (topsoil rich in organic matter/humus), Horizon B (subsoil where leached minerals accumulate, illuviation), Horizon C (weathered parent material), and Horizon D (unweathered bedrock).',
           'Soil acidity (low pH) restricts nutrient availability and is corrected by liming with calcium carbonate (CaCO₃) or quicklime (CaO). Nitrogen fixation occurs symbiotically via Rhizobium bacteria inside leguminous root nodules.',
         ],
       },
@@ -1303,7 +1303,7 @@ export const STUDY_GUIDES: StudyGuide[] = [
     excerpt: 'Master character-driven questions from the official JAMB reading text alongside high-accuracy techniques for cloze passages, main-idea inference, and summary comprehension.',
     metaDescription: 'Complete JAMB Use of English strategy for the prescribed UTME novel, cloze register tests, and comprehension inference questions with worked examples.',
     keyTakeaways: [
-      'Prescribed JAMB reading text questions test character relationships, setting, plot turning points, and thematic lessons—not obscure page numbers.',
+      'Prescribed JAMB reading text questions test character relationships, setting, plot turning points, and thematic lessons, not obscure page numbers.',
       'In Cloze tests, always read the entire paragraph first to identify the register (medical, legal, agricultural, banking) before filling any blank.',
       'For "best title" comprehension questions, reject options that cover only one paragraph and choose the option encompassing the whole passage.',
       'Watch out for contrast transitions ("however", "nevertheless", "despite") which reverse the direction of the preceding clause.',
@@ -1326,7 +1326,7 @@ export const STUDY_GUIDES: StudyGuide[] = [
       {
         heading: '2. Register & Cloze Passage Precision',
         content: [
-          'A cloze passage removes 10 words from a 150–200 word text in a specific field—such as judiciary proceedings, hospital emergency care, journalism, or central banking. Identify the domain register in the first two sentences, then check both grammatical fit (part of speech, tense, preposition) and semantic collocation.',
+          'A cloze passage removes 10 words from a 150–200 word text in a specific field, such as judiciary proceedings, hospital emergency care, journalism, or central banking. Identify the domain register in the first two sentences, then check both grammatical fit (part of speech, tense, preposition) and semantic collocation.',
         ],
       },
       {

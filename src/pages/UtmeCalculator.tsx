@@ -105,7 +105,7 @@ export const UtmeCalculator: React.FC = () => {
       ? { label: "Strong Competitive (Engineering, CS, Pharmacy, Accounting)", color: "bg-blue-100 text-blue-900 border-blue-300" }
       : calculation.total >= 58
       ? { label: "Good Merit / Catchment Prospect (Most Sciences & Arts)", color: "bg-amber-100 text-amber-900 border-amber-300" }
-      : { label: "Developing Score — Target Higher UTME / Post-UTME", color: "bg-rose-100 text-rose-900 border-rose-300" };
+      : { label: "Developing Score - Target Higher UTME / Post-UTME", color: "bg-rose-100 text-rose-900 border-rose-300" };
 
   return (
     <div className="py-8 sm:py-12 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto space-y-10">
@@ -335,8 +335,8 @@ export const UtmeCalculator: React.FC = () => {
             Scoring well in the Joint Admissions and Matriculation Board (JAMB) Unified Tertiary
             Matriculation Examination (UTME) is the first major hurdle toward securing admission into
             a Nigerian tertiary institution, but it is rarely the sole determinant. Most federal and
-            state universities use a weighted composite score—commonly called the <strong>aggregate
-            score</strong> or <strong>screening point</strong>—to rank applicants fairly within each
+            state universities use a weighted composite score, commonly called the <strong>aggregate
+            score</strong> or <strong>screening point</strong>, to rank applicants fairly within each
             department. Understanding how these formulas work empowers candidates to set realistic
             UTME targets and avoid common registration errors.
           </p>
@@ -357,8 +357,8 @@ export const UtmeCalculator: React.FC = () => {
             Obafemi Awolowo University (OAU), and Ahmadu Bello University (ABU) in several cycles. In
             this model, your UTME score is divided by 8 (contributing up to 50%) and your Post-UTME
             percentage score is divided by 2 (contributing up to 50%). Because O&apos;Level grades do
-            not directly enter the numerical formula—beyond meeting the mandatory five-credit minimum
-            prerequisite—a strong Post-UTME performance can dramatically elevate a candidate who
+            not directly enter the numerical formula, beyond meeting the mandatory five-credit minimum
+            prerequisite, a strong Post-UTME performance can dramatically elevate a candidate who
             scored slightly below expectation in JAMB.
           </p>
           <p>
@@ -400,7 +400,7 @@ export const UtmeCalculator: React.FC = () => {
             Critical UTME Subject Combination Rules You Must Never Violate
           </h2>
           <p>
-            Every year, thousands of candidates achieve impressive UTME scores—sometimes above 290—only
+            Every year, thousands of candidates achieve impressive UTME scores, sometimes above 290, only
             to be disqualified during departmental screening because of an invalid <strong>JAMB
             subject combination</strong>. Remember that Use of English is compulsory for every
             candidate, leaving three other subjects that must align strictly with the JAMB Integrated

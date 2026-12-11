@@ -511,7 +511,7 @@ export const PUBLIC_QUESTIONS: PublicQuestion[] = [
     question: 'Which blood vessel carries oxygenated blood from the lungs back to the left atrium of the human heart?',
     options: ['Pulmonary artery', 'Pulmonary vein', 'Aorta', 'Superior vena cava'],
     correctOptionIndex: 1,
-    explanation: 'While most veins carry deoxygenated blood, the pulmonary vein is the exception—it transports freshly oxygenated blood from the lungs to the left atrium.',
+    explanation: 'While most veins carry deoxygenated blood, the pulmonary vein is the exception, it transports freshly oxygenated blood from the lungs to the left atrium.',
   },
   {
     id: 'bio-6',

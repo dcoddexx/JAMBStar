@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { UserAvatar } from "./UserAvatar";
 import { normalizeRole, isUserAdmin } from "../lib/roles";
+import type { Database } from "../types/database";
+
+type UserNotificationRow = Database["public"]["Tables"]["user_notifications"]["Row"];
 
 export interface NavbarUser {
   id: string;
@@ -24,9 +27,14 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSignOut: propOnSignOut,
 }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [avatarDropdownOpen, setAvatarDropdownOpen] = useState<boolean>(false);
   const avatarDropdownRef = useRef<HTMLDivElement>(null);
+  const [notifPanelOpen, setNotifPanelOpen] = useState<boolean>(false);
+  const notifPanelRef = useRef<HTMLDivElement>(null);
+  const [userNotifications, setUserNotifications] = useState<UserNotificationRow[]>([]);
+  const [selectedNotification, setSelectedNotification] = useState<UserNotificationRow | null>(null);
 
   const [internalUser, setInternalUser] = useState<NavbarUser | null>(null);
   const [internalRole, setInternalRole] = useState<
@@ -182,6 +190,54 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
+  const fetchUserNotifications = useCallback(async (uid: string) => {
+    try {
+      const { data, error } = await supabase
+        .from("user_notifications")
+        .select("*")
+        .eq("user_id", uid)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (!error && data) {
+        setUserNotifications(data as UserNotificationRow[]);
+      }
+    } catch (e) {
+      console.warn("Could not fetch user notifications:", e);
+    }
+  }, []);
+
+  const handleOpenNotification = async (notif: UserNotificationRow) => {
+    const readNotif: UserNotificationRow = notif.is_read
+      ? notif
+      : { ...notif, is_read: true, read_at: new Date().toISOString() };
+    setSelectedNotification(readNotif);
+
+    if (!notif.is_read) {
+      setUserNotifications((prev) =>
+        prev.map((item) => (item.id === notif.id ? readNotif : item))
+      );
+      try {
+        await supabase.rpc("mark_user_notification_read", { p_notification_id: notif.id });
+      } catch (e) {
+        console.warn("Could not mark notification read:", e);
+      }
+    }
+  };
+
+  const handleMarkAllUserNotificationsRead = async () => {
+    const nowIso = new Date().toISOString();
+    setUserNotifications((prev) =>
+      prev.map((item) => (item.is_read ? item : { ...item, is_read: true, read_at: nowIso }))
+    );
+    try {
+      await supabase.rpc("mark_all_user_notifications_read");
+    } catch (e) {
+      console.warn("Could not mark all notifications read:", e);
+    }
+  };
+
+  const userUnreadCount = userNotifications.filter((n) => !n.is_read).length;
+
   const fetchPayoutAlerts = useCallback(async (uid: string) => {
     try {
       const { data, error } = await supabase
@@ -190,12 +246,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         .eq("is_resolved", false);
 
       if (!error && data) {
-        const unreadOrUnresolved = (data as { id: string; severity: string; type: string; read_by?: string[] }[]).filter(
-          (n) => !Array.isArray(n.read_by) || !n.read_by.includes(uid) || n.severity === "critical"
+        const unreadAlerts = (data as { id: string; severity: string; type: string; read_by?: string[] }[]).filter(
+          (n) => !Array.isArray(n.read_by) || !n.read_by.includes(uid)
         );
-        setPayoutAlertCount(unreadOrUnresolved.length);
+        setPayoutAlertCount(unreadAlerts.length);
         setHasCriticalPayoutAlert(
-          unreadOrUnresolved.some((n) => n.severity === "critical" || n.type === "PAYOUT_LOW_BALANCE")
+          unreadAlerts.some((n) => n.severity === "critical" || n.type === "PAYOUT_LOW_BALANCE")
         );
       }
     } catch (e) {
@@ -214,6 +270,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       if (session?.user && isMounted) {
         setInternalUser({ id: session.user.id, email: session.user.email });
         fetchUnreadCount(session.user.id);
+        fetchUserNotifications(session.user.id);
         const details = await fetchProfileDetails(session.user.id);
         if (isMounted) {
           setInternalRole(details.role);
@@ -240,6 +297,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         setProfileDetails(null);
         setUnreadCount(0);
         setHasUnreadNotices(false);
+        setUserNotifications([]);
+        setSelectedNotification(null);
       }
     };
 
@@ -251,6 +310,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       if (session?.user && isMounted) {
         setInternalUser({ id: session.user.id, email: session.user.email });
         fetchUnreadCount(session.user.id);
+        fetchUserNotifications(session.user.id);
         const details = await fetchProfileDetails(session.user.id);
         if (isMounted) {
           setInternalRole(details.role);
@@ -277,6 +337,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         setProfileDetails(null);
         setUnreadCount(0);
         setHasUnreadNotices(false);
+        setUserNotifications([]);
+        setSelectedNotification(null);
       }
     });
 
@@ -287,6 +349,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       } = await supabase.auth.getSession();
       if (session?.user && isMounted) {
         fetchUnreadCount(session.user.id);
+        fetchUserNotifications(session.user.id);
         const details = await fetchProfileDetails(session.user.id);
         if (isMounted) {
           setCanProcessPayouts(details.can_process_payouts);
@@ -309,7 +372,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       subscription.unsubscribe();
       window.removeEventListener("focus", handleFocus);
     };
-  }, [isControlled, fetchPayoutAlerts]);
+  }, [isControlled, fetchPayoutAlerts, fetchUserNotifications]);
 
   // Dedicated real-time listener for incoming messages to refresh unread count & notices
   useEffect(() => {
@@ -352,6 +415,39 @@ export const Navbar: React.FC<NavbarProps> = ({
           }
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "user_notifications",
+          filter: `user_id=eq.${currentUser.id}`,
+        },
+        (payload) => {
+          const inserted = payload.new as UserNotificationRow;
+          if (!inserted?.id) return;
+          setUserNotifications((prev) => {
+            if (prev.some((n) => n.id === inserted.id)) return prev;
+            return [inserted, ...prev].slice(0, 30);
+          });
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "user_notifications",
+          filter: `user_id=eq.${currentUser.id}`,
+        },
+        (payload) => {
+          const updated = payload.new as UserNotificationRow;
+          if (!updated?.id) return;
+          setUserNotifications((prev) =>
+            prev.map((n) => (n.id === updated.id ? updated : n))
+          );
+        }
+      )
       .subscribe();
 
     return () => {
@@ -359,7 +455,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
   }, [currentUser?.id, currentRole, canProcessPayouts, fetchPayoutAlerts]);
 
-  // Click outside listener for avatar dropdown
+  // Click outside listener for avatar & notification dropdowns
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (
@@ -367,6 +463,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         !avatarDropdownRef.current.contains(event.target as Node)
       ) {
         setAvatarDropdownOpen(false);
+      }
+      if (
+        notifPanelRef.current &&
+        !notifPanelRef.current.contains(event.target as Node)
+      ) {
+        setNotifPanelOpen(false);
+        setSelectedNotification(null);
       }
     };
 
@@ -466,15 +569,199 @@ export const Navbar: React.FC<NavbarProps> = ({
             ))}
           </nav>
 
-          {/* Right Header: Admin Payout Alert Bell, Dynamic User Avatar & Account Dropdown or Sign In CTA */}
+          {/* Right Header: User Notification Bell, Admin Payout Alert Bell, Dynamic User Avatar & Account Dropdown or Sign In CTA */}
           <div className="flex items-center gap-2 sm:gap-3">
+            {currentUser && (
+              <div className="relative" ref={notifPanelRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifPanelOpen((prev) => !prev);
+                    setAvatarDropdownOpen(false);
+                    if (notifPanelOpen) setSelectedNotification(null);
+                  }}
+                  title={
+                    userUnreadCount > 0
+                      ? `${userUnreadCount} unread notification${userUnreadCount > 1 ? "s" : ""}`
+                      : "Notifications"
+                  }
+                  aria-label="User Notifications"
+                  aria-expanded={notifPanelOpen}
+                  className={`relative p-2 rounded-full border transition-all flex items-center justify-center cursor-pointer ${
+                    userUnreadCount > 0
+                      ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                    />
+                  </svg>
+                  {userUnreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full text-[10px] font-black text-white bg-rose-600 border-2 border-white shadow-xs">
+                      {userUnreadCount > 99 ? "99+" : userUnreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifPanelOpen && (
+                  <div className="fixed sm:absolute right-3 left-3 sm:left-auto sm:right-0 mt-2 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+                    <div className="relative h-[420px] max-h-[75dvh] flex flex-col">
+                      {/* Panel Header */}
+                      <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70 shrink-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-black text-slate-900">Notifications</span>
+                          {userUnreadCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white">
+                              {userUnreadCount} unread
+                            </span>
+                          )}
+                        </div>
+                        {userUnreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleMarkAllUserNotificationsRead}
+                            className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                          >
+                            Mark all as read
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Notification List */}
+                      <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                        {userNotifications.length === 0 ? (
+                          <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                            <div className="text-2xl">🔔</div>
+                            <p className="font-semibold text-slate-700">No notifications yet</p>
+                            <p>Account updates, partner approvals, and payout alerts will appear here.</p>
+                          </div>
+                        ) : (
+                          userNotifications.map((notif) => {
+                            const isUnread = !notif.is_read;
+                            return (
+                              <button
+                                key={notif.id}
+                                type="button"
+                                onClick={() => handleOpenNotification(notif)}
+                                className={`w-full text-left px-4 py-3 transition-colors cursor-pointer flex items-start gap-3 ${
+                                  isUnread
+                                    ? "bg-indigo-50/90 hover:bg-indigo-100/70 border-l-4 border-indigo-600"
+                                    : "bg-white hover:bg-slate-50"
+                                }`}
+                              >
+                                <div className="pt-1.5 shrink-0 w-2.5 flex justify-center">
+                                  {isUnread && (
+                                    <span className="w-2 h-2 rounded-full bg-indigo-600" aria-label="Unread" />
+                                  )}
+                                </div>
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p
+                                      className={`text-xs truncate ${
+                                        isUnread ? "font-bold text-slate-900" : "font-normal text-slate-700"
+                                      }`}
+                                    >
+                                      {notif.title}
+                                    </p>
+                                    <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                                      {new Date(notif.created_at).toLocaleDateString("en-GB", {
+                                        day: "2-digit",
+                                        month: "short",
+                                      })}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className={`text-[11px] line-clamp-2 leading-relaxed ${
+                                      isUnread ? "font-semibold text-slate-800" : "font-normal text-slate-500"
+                                    }`}
+                                  >
+                                    {notif.message}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      {/* In-Panel Message Reader Overlay */}
+                      {selectedNotification && (
+                        <div className="absolute inset-0 bg-white z-20 flex flex-col animate-in fade-in duration-150">
+                          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedNotification(null)}
+                              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                            >
+                              <span>←</span>
+                              <span>Back to Notifications</span>
+                            </button>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              {selectedNotification.category}
+                            </span>
+                          </div>
+
+                          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
+                            <h4 className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">
+                              {selectedNotification.title}
+                            </h4>
+                            <p className="text-[11px] font-mono text-slate-400">
+                              {new Date(selectedNotification.created_at).toLocaleString("en-GB", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </p>
+                            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                              {selectedNotification.message}
+                            </div>
+                          </div>
+
+                          <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedNotification(null)}
+                              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Back to Notifications
+                            </button>
+                            {selectedNotification.action_url && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const target = selectedNotification.action_url!;
+                                  setSelectedNotification(null);
+                                  setNotifPanelOpen(false);
+                                  navigate(target);
+                                }}
+                                className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer"
+                              >
+                                Open Related Section →
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {currentUser && isPayoutAuthorizedAdmin && (
               <Link
                 to="/admin?tab=monetization"
                 title={
                   payoutAlertCount > 0
                     ? hasCriticalPayoutAlert
-                      ? `${payoutAlertCount} critical payout alert(s) — action required`
+                      ? `${payoutAlertCount} critical payout alert(s) - action required`
                       : `${payoutAlertCount} pending payout alert(s)`
                     : "Admin Payout Alerts"
                 }

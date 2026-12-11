@@ -537,7 +537,7 @@ BEGIN
             processed_by = NULL,
             processed_by_email = NULL,
             processed_at = NULL,
-            failure_reason = COALESCE(p_failure_reason, 'Insufficient Paystack balance — manual transfer or balance top-up required'),
+            failure_reason = COALESCE(p_failure_reason, 'Insufficient Paystack balance - manual transfer or balance top-up required'),
             updated_at = v_now
         WHERE id = v_payout.id;
 

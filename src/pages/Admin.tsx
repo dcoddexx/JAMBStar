@@ -18,6 +18,7 @@ type WalletTransactionRow = Database['public']['Tables']['wallet_transactions'][
 type AdminNotificationRow = Database['public']['Tables']['admin_notifications']['Row']
 type PartnerApplicationRow = Database['public']['Tables']['partner_applications']['Row']
 type BulkSettlementBatchRow = Database['public']['Tables']['bulk_settlement_batches']['Row']
+type NotificationTemplateRow = Database['public']['Tables']['notification_templates']['Row']
 
 const ADMIN_PERMISSIONS_CATALOG = [
   {
@@ -62,6 +63,13 @@ const ADMIN_PERMISSIONS_CATALOG = [
       'Allows turning site-wide maintenance mode on or off during technical updates.',
     icon: '🛠️',
   },
+  {
+    key: 'can_manage_notifications' as const,
+    title: 'Manage Automated Notifications',
+    description:
+      'Allows editing automated user notification messages and turning notification triggers on or off. Enabled by default for admins; Super Admin can revoke it.',
+    icon: '🔔',
+  },
 ]
 
 export interface Profile {
@@ -91,6 +99,7 @@ export interface Profile {
   can_manage_maintenance?: boolean
   can_process_payouts?: boolean
   can_manage_partners?: boolean
+  can_manage_notifications?: boolean
   account_label?: 'individual' | 'organization'
   partner_tier?: 'student' | 'creator' | 'coaching_center'
   organization_name?: string | null
@@ -202,7 +211,7 @@ export interface Notice {
   updated_at: string
 }
 
-type AdminTab = 'analytics' | 'questions' | 'support' | 'notices' | 'users' | 'access' | 'settings' | 'monetization' | 'security'
+type AdminTab = 'analytics' | 'questions' | 'support' | 'notices' | 'notifications' | 'users' | 'access' | 'settings' | 'monetization' | 'security'
 
 export const Admin: React.FC = () => {
   // Navigation & Authentication
@@ -216,6 +225,7 @@ export const Admin: React.FC = () => {
       t === 'access' ||
       t === 'users' ||
       t === 'notices' ||
+      t === 'notifications' ||
       t === 'support' ||
       t === 'questions'
     ) {
@@ -238,6 +248,7 @@ export const Admin: React.FC = () => {
     can_manage_maintenance?: boolean
     can_process_payouts?: boolean
     can_manage_partners?: boolean
+    can_manage_notifications?: boolean
   } | null>(null)
   const [loadingUser, setLoadingUser] = useState<boolean>(true)
 
@@ -294,6 +305,14 @@ export const Admin: React.FC = () => {
     orgName: string
   } | null>(null)
   const [savingDirectPartner, setSavingDirectPartner] = useState<boolean>(false)
+
+  // Notification Automation Templates State
+  const [notificationTemplates, setNotificationTemplates] = useState<NotificationTemplateRow[]>([])
+  const [loadingTemplates, setLoadingTemplates] = useState<boolean>(false)
+  const [templateDrafts, setTemplateDrafts] = useState<Record<string, { title: string; message: string; is_enabled: boolean }>>({})
+  const [savingTemplateKey, setSavingTemplateKey] = useState<string | null>(null)
+  const [templateMsg, setTemplateMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [securityAlertsViewed, setSecurityAlertsViewed] = useState<boolean>(false)
 
   // User Management State
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -442,6 +461,7 @@ export const Admin: React.FC = () => {
   const canManageMaintenance = isSuperAdmin || currentUser?.can_manage_maintenance === true
   const canProcessPayouts = isSuperAdmin || currentUser?.can_process_payouts === true
   const canManagePartners = isSuperAdmin || currentUser?.can_manage_partners === true
+  const canManageNotifications = isSuperAdmin || currentUser?.can_manage_notifications !== false
   const adminPendingPayoutsCount = useMemo(
     () => adminPayouts.filter((p) => p.status === 'pending').length,
     [adminPayouts]
@@ -485,6 +505,7 @@ export const Admin: React.FC = () => {
           can_manage_maintenance: profile?.can_manage_maintenance === true,
           can_process_payouts: profile?.can_process_payouts === true,
           can_manage_partners: profile?.can_manage_partners === true,
+          can_manage_notifications: profile?.can_manage_notifications !== false,
         })
       }
     } catch (err) {
@@ -920,7 +941,8 @@ export const Admin: React.FC = () => {
       | 'can_view_monetization'
       | 'can_manage_maintenance'
       | 'can_process_payouts'
-      | 'can_manage_partners',
+      | 'can_manage_partners'
+      | 'can_manage_notifications',
     currentVal: boolean
   ) => {
     if (!isSuperAdmin) {
@@ -1629,6 +1651,76 @@ export const Admin: React.FC = () => {
   }
 
   // Partner & Bulk Coaching Admin Handlers
+  const fetchNotificationTemplates = async () => {
+    setLoadingTemplates(true)
+    try {
+      const { data, error } = await supabase
+        .from('notification_templates')
+        .select('*')
+        .order('category', { ascending: true })
+        .order('label', { ascending: true })
+      if (error) throw error
+      const rows = (data as NotificationTemplateRow[]) || []
+      setNotificationTemplates(rows)
+      const drafts: Record<string, { title: string; message: string; is_enabled: boolean }> = {}
+      rows.forEach((r) => {
+        drafts[r.event_key] = {
+          title: r.title_template,
+          message: r.message_template,
+          is_enabled: r.is_enabled,
+        }
+      })
+      setTemplateDrafts(drafts)
+    } catch (err) {
+      console.error('Error loading notification templates:', err)
+    } finally {
+      setLoadingTemplates(false)
+    }
+  }
+
+  const handleSaveNotificationTemplate = async (eventKey: string) => {
+    const draft = templateDrafts[eventKey]
+    if (!draft) return
+    setSavingTemplateKey(eventKey)
+    setTemplateMsg(null)
+    try {
+      const { data, error } = await supabase.rpc('admin_save_notification_template', {
+        p_event_key: eventKey,
+        p_title: draft.title,
+        p_message: draft.message,
+        p_is_enabled: draft.is_enabled,
+      })
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to save template.')
+      setTemplateMsg({ type: 'success', text: `Saved template "${eventKey}" successfully.` })
+      fetchNotificationTemplates()
+    } catch (err: unknown) {
+      const e = err as Error
+      setTemplateMsg({ type: 'error', text: e.message || 'Could not save template.' })
+    } finally {
+      setSavingTemplateKey(null)
+    }
+  }
+
+  const handleResetNotificationTemplate = async (eventKey: string) => {
+    setSavingTemplateKey(eventKey)
+    setTemplateMsg(null)
+    try {
+      const { data, error } = await supabase.rpc('admin_reset_notification_template', {
+        p_event_key: eventKey,
+      })
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to reset template.')
+      setTemplateMsg({ type: 'success', text: `Reset "${eventKey}" to default wording.` })
+      fetchNotificationTemplates()
+    } catch (err: unknown) {
+      const e = err as Error
+      setTemplateMsg({ type: 'error', text: e.message || 'Could not reset template.' })
+    } finally {
+      setSavingTemplateKey(null)
+    }
+  }
+
   const handleToggleAutoApproveOrg = async () => {
     if (!isSuperAdmin) return
     const nextVal = !autoApproveOrgSignup
@@ -2923,6 +3015,29 @@ export const Admin: React.FC = () => {
           </span>
         </button>
 
+        {/* Tab: Notification Automation & Templates */}
+        <button
+          onClick={() => {
+            setActiveTab('notifications')
+            if (canManageNotifications) {
+              fetchNotificationTemplates()
+            }
+          }}
+          className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+            activeTab === 'notifications'
+              ? 'border-emerald-600 text-emerald-700 bg-white rounded-t-lg'
+              : 'border-transparent text-gray-500 hover:text-gray-900'
+          }`}
+        >
+          <span>🔔</span>
+          <span>Notification Templates</span>
+          {!canManageNotifications && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono">
+              🔒
+            </span>
+          )}
+        </button>
+
         {/* Tab 4: User Management (Admin & Super Admin) */}
         <button
           onClick={() => setActiveTab('users')}
@@ -3013,6 +3128,7 @@ export const Admin: React.FC = () => {
           <button
             onClick={() => {
               setActiveTab('security')
+              setSecurityAlertsViewed(true)
               fetchSecurityAuditData()
             }}
             className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
@@ -3023,7 +3139,7 @@ export const Admin: React.FC = () => {
           >
             <span>🛡️</span>
             <span>Security & Audit</span>
-            {suspiciousLoginCount > 0 && (
+            {suspiciousLoginCount > 0 && !securityAlertsViewed && (
               <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-rose-500 text-white font-bold font-mono animate-pulse">
                 {suspiciousLoginCount}
               </span>
@@ -4038,6 +4154,206 @@ export const Admin: React.FC = () => {
       )}
 
       {/* ======================================================================= */}
+      {/* SECTION 3B: NOTIFICATION AUTOMATION & TEMPLATES                         */}
+      {/* ======================================================================= */}
+      {activeTab === 'notifications' && (
+        <div className="space-y-6">
+          {!canManageNotifications ? (
+            <div className="bg-white p-12 text-center rounded-2xl border border-gray-200 shadow-sm space-y-3">
+              <span className="text-4xl">🔒</span>
+              <h2 className="text-xl font-extrabold text-gray-900">
+                Notification Templates Access Disabled
+              </h2>
+              <p className="text-sm text-gray-500 max-w-md mx-auto">
+                Super Admin has disabled your permission to edit automated user notification templates. Please contact a Super Admin if you need this access restored.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                    <span>🔔</span>
+                    <span>Notification Automation &amp; Templates</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Customize automated user notification wording or turn individual event triggers on or off.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchNotificationTemplates}
+                  disabled={loadingTemplates}
+                  className="px-4 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer self-start sm:self-auto"
+                >
+                  {loadingTemplates ? 'Refreshing...' : '↻ Refresh Templates'}
+                </button>
+              </div>
+
+              {templateMsg && (
+                <div
+                  className={`p-4 rounded-xl text-xs sm:text-sm flex items-center justify-between border ${
+                    templateMsg.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  <span>{templateMsg.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateMsg(null)}
+                    className="text-gray-400 hover:text-gray-600 text-sm font-bold cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              {loadingTemplates ? (
+                <div className="bg-white p-12 text-center rounded-2xl border border-gray-200">
+                  <div className="w-8 h-8 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                  <p className="mt-3 text-xs text-gray-500">Loading notification templates...</p>
+                </div>
+              ) : (
+                (['welcome', 'partnership', 'monetization', 'payout', 'account', 'admin'] as const).map((cat) => {
+                  const items = notificationTemplates.filter((t) => t.category === cat)
+                  if (items.length === 0) return null
+                  return (
+                    <div key={cat} className="space-y-3">
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 px-1">
+                        {cat} Notifications ({items.length})
+                      </h3>
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {items.map((tpl) => {
+                          const draft = templateDrafts[tpl.event_key] || {
+                            title: tpl.title_template,
+                            message: tpl.message_template,
+                            is_enabled: tpl.is_enabled,
+                          }
+                          const isSaving = savingTemplateKey === tpl.event_key
+                          return (
+                            <div
+                              key={tpl.event_key}
+                              className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs space-y-3"
+                            >
+                              <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-3">
+                                <div>
+                                  <div className="text-sm font-bold text-gray-900">{tpl.label}</div>
+                                  <p className="text-[11px] text-gray-500 mt-0.5">{tpl.description}</p>
+                                  <span className="inline-block mt-1 text-[10px] font-mono text-slate-400">
+                                    Key: {tpl.event_key}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTemplateDrafts((prev) => ({
+                                      ...prev,
+                                      [tpl.event_key]: { ...draft, is_enabled: !draft.is_enabled },
+                                    }))
+                                  }
+                                  className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                                    draft.is_enabled
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                      : 'bg-gray-100 text-gray-600 border border-gray-300'
+                                  }`}
+                                >
+                                  {draft.is_enabled ? 'Enabled' : 'Disabled'}
+                                </button>
+                              </div>
+
+                              <div className="space-y-2">
+                                <label className="block text-[11px] font-bold text-gray-700">
+                                  Notification Title
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.title}
+                                  onChange={(e) =>
+                                    setTemplateDrafts((prev) => ({
+                                      ...prev,
+                                      [tpl.event_key]: { ...draft, title: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                />
+                              </div>
+
+                              <div className="space-y-2">
+                                <label className="block text-[11px] font-bold text-gray-700">
+                                  Notification Message
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={draft.message}
+                                  onChange={(e) =>
+                                    setTemplateDrafts((prev) => ({
+                                      ...prev,
+                                      [tpl.event_key]: { ...draft, message: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                />
+                              </div>
+
+                              {tpl.available_placeholders && tpl.available_placeholders.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] font-semibold text-gray-400">
+                                    Insert placeholder:
+                                  </span>
+                                  {tpl.available_placeholders.map((ph) => (
+                                    <button
+                                      key={ph}
+                                      type="button"
+                                      onClick={() =>
+                                        setTemplateDrafts((prev) => ({
+                                          ...prev,
+                                          [tpl.event_key]: {
+                                            ...draft,
+                                            message: draft.message ? `${draft.message} ${ph}` : ph,
+                                          },
+                                        }))
+                                      }
+                                      className="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-mono cursor-pointer"
+                                    >
+                                      {ph}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() => handleResetNotificationTemplate(tpl.event_key)}
+                                  className="px-3 py-1.5 rounded-lg border border-gray-300 text-[11px] font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer disabled:opacity-50"
+                                >
+                                  Reset to Default
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() => handleSaveNotificationTemplate(tpl.event_key)}
+                                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                                >
+                                  {isSaving ? 'Saving...' : 'Save Template'}
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ======================================================================= */}
       {/* SECTION 4: USER & ROLE MANAGEMENT (Admin & Super Admin)                 */}
       {/* ======================================================================= */}
       {activeTab === 'users' && (
@@ -4540,7 +4856,11 @@ export const Admin: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {ADMIN_PERMISSIONS_CATALOG.map((perm) => {
-                const isGranted = isSuperAdmin || currentUser?.[perm.key] === true
+                const isGranted =
+                  isSuperAdmin ||
+                  (perm.key === 'can_manage_notifications'
+                    ? currentUser?.can_manage_notifications !== false
+                    : currentUser?.[perm.key] === true)
                 return (
                   <div
                     key={perm.key}
@@ -4648,6 +4968,7 @@ export const Admin: React.FC = () => {
                           <th className="py-3.5 px-4 text-center">Manage Maintenance</th>
                           <th className="py-3.5 px-4 text-center">Process Payouts</th>
                           <th className="py-3.5 px-4 text-center">Manage Partners</th>
+                          <th className="py-3.5 px-4 text-center">Manage Notifications</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -4663,6 +4984,7 @@ export const Admin: React.FC = () => {
                             const canMaintenance = adm.can_manage_maintenance === true
                             const canPayouts = adm.can_process_payouts === true
                             const canPartners = adm.can_manage_partners === true
+                            const canNotifs = adm.can_manage_notifications !== false
 
                             return (
                               <tr key={adm.id} className="hover:bg-gray-50/70 transition-colors">
@@ -4905,6 +5227,32 @@ export const Admin: React.FC = () => {
                                   </button>
                                   <span className="block text-[10px] text-gray-500 mt-0.5 font-medium">
                                     {canPartners ? '🏫 Authorized' : 'Restricted'}
+                                  </span>
+                                </td>
+
+                                {/* Toggle: Can Manage Notifications */}
+                                <td className="py-4 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleAdminPermission(
+                                        adm.id,
+                                        'can_manage_notifications',
+                                        canNotifs
+                                      )
+                                    }
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${
+                                      canNotifs ? 'bg-emerald-600' : 'bg-gray-300'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                        canNotifs ? 'translate-x-6' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                  <span className="block text-[10px] text-gray-500 mt-0.5 font-medium">
+                                    {canNotifs ? '🔔 Authorized' : 'Restricted'}
                                   </span>
                                 </td>
                               </tr>
@@ -5545,7 +5893,7 @@ export const Admin: React.FC = () => {
                               <div key={notif.id} className="text-[11px] text-gray-600 flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-gray-50 last:border-0">
                                 <div>
                                   <span className="font-semibold text-gray-800">{notif.title}</span>
-                                  {notif.resolved_note && <span className="text-gray-500"> — {notif.resolved_note}</span>}
+                                  {notif.resolved_note && <span className="text-gray-500"> - {notif.resolved_note}</span>}
                                 </div>
                                 <div className="text-[10px] font-mono text-gray-400 shrink-0">
                                   Settled by {notif.resolved_by_email || 'Admin'}
@@ -5656,7 +6004,7 @@ export const Admin: React.FC = () => {
                                     </span>
                                   </td>
                                   <td className="py-3 px-3 max-w-[200px] text-gray-600">
-                                    {app.audience_info || '—'}
+                                    {app.audience_info || '-'}
                                   </td>
                                   <td className="py-3 px-3">
                                     {app.status === 'pending' ? (

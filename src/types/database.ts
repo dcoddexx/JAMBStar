@@ -28,6 +28,7 @@ export interface Database {
           can_manage_maintenance?: boolean
           can_process_payouts?: boolean
           can_manage_partners?: boolean
+          can_manage_notifications?: boolean
           paystack_recipient_code?: string | null
           account_label?: 'individual' | 'organization'
           partner_tier?: 'student' | 'creator' | 'coaching_center'
@@ -68,6 +69,8 @@ export interface Database {
           can_view_monetization?: boolean
           can_manage_maintenance?: boolean
           can_process_payouts?: boolean
+          can_manage_partners?: boolean
+          can_manage_notifications?: boolean
           paystack_recipient_code?: string | null
           monetization_status?: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at?: string | null
@@ -102,6 +105,8 @@ export interface Database {
           can_view_monetization?: boolean
           can_manage_maintenance?: boolean
           can_process_payouts?: boolean
+          can_manage_partners?: boolean
+          can_manage_notifications?: boolean
           paystack_recipient_code?: string | null
           monetization_status?: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at?: string | null
@@ -882,6 +887,91 @@ export interface Database {
           created_at?: string
         }
       }
+      user_notifications: {
+        Row: {
+          id: string
+          user_id: string
+          event_key: string
+          title: string
+          message: string
+          category: 'welcome' | 'partnership' | 'monetization' | 'payout' | 'account' | 'admin' | 'general'
+          action_url: string | null
+          is_read: boolean
+          read_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          event_key: string
+          title: string
+          message: string
+          category?: 'welcome' | 'partnership' | 'monetization' | 'payout' | 'account' | 'admin' | 'general'
+          action_url?: string | null
+          is_read?: boolean
+          read_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          event_key?: string
+          title?: string
+          message?: string
+          category?: 'welcome' | 'partnership' | 'monetization' | 'payout' | 'account' | 'admin' | 'general'
+          action_url?: string | null
+          is_read?: boolean
+          read_at?: string | null
+          created_at?: string
+        }
+      }
+      notification_templates: {
+        Row: {
+          event_key: string
+          label: string
+          description: string
+          category: 'welcome' | 'partnership' | 'monetization' | 'payout' | 'account' | 'admin' | 'general'
+          title_template: string
+          message_template: string
+          default_title: string
+          default_message: string
+          available_placeholders: string[]
+          is_enabled: boolean
+          updated_by: string | null
+          updated_by_email: string | null
+          updated_at: string
+        }
+        Insert: {
+          event_key: string
+          label: string
+          description: string
+          category: 'welcome' | 'partnership' | 'monetization' | 'payout' | 'account' | 'admin' | 'general'
+          title_template: string
+          message_template: string
+          default_title: string
+          default_message: string
+          available_placeholders?: string[]
+          is_enabled?: boolean
+          updated_by?: string | null
+          updated_by_email?: string | null
+          updated_at?: string
+        }
+        Update: {
+          event_key?: string
+          label?: string
+          description?: string
+          category?: 'welcome' | 'partnership' | 'monetization' | 'payout' | 'account' | 'admin' | 'general'
+          title_template?: string
+          message_template?: string
+          default_title?: string
+          default_message?: string
+          available_placeholders?: string[]
+          is_enabled?: boolean
+          updated_by?: string | null
+          updated_by_email?: string | null
+          updated_at?: string
+        }
+      }
     }
     Functions: {
       validate_referral_code: {
@@ -1084,6 +1174,40 @@ export interface Database {
           success: boolean
           decision?: string
           upgraded_count?: number
+          message?: string
+        }
+      }
+      mark_user_notification_read: {
+        Args: {
+          p_notification_id: string
+        }
+        Returns: undefined
+      }
+      mark_all_user_notifications_read: {
+        Args: Record<string, never>
+        Returns: undefined
+      }
+      admin_save_notification_template: {
+        Args: {
+          p_event_key: string
+          p_title: string
+          p_message: string
+          p_is_enabled: boolean
+        }
+        Returns: {
+          success: boolean
+          message?: string
+        }
+      }
+      admin_reset_notification_template: {
+        Args: {
+          p_event_key: string
+        }
+        Returns: {
+          success: boolean
+          title_template?: string
+          message_template?: string
+          is_enabled?: boolean
           message?: string
         }
       }

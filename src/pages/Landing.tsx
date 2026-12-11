@@ -796,7 +796,7 @@ export const Landing: React.FC = () => {
                             )}
                           </div>
                           <p className="text-[11px] text-gray-500 mt-1 leading-snug">
-                            Student or Campus Creator — practice UTME CBT &amp; earn referral rewards
+                            Student or Campus Creator - practice UTME CBT &amp; earn referral rewards
                           </p>
                         </button>
 
@@ -816,7 +816,7 @@ export const Landing: React.FC = () => {
                             )}
                           </div>
                           <p className="text-[11px] text-gray-500 mt-1 leading-snug">
-                            Coaching Center, School, or Tutorial Academy — institutional CBT &amp; partner program
+                            Coaching Center, School, or Tutorial Academy - institutional CBT &amp; partner program
                           </p>
                         </button>
                       </div>

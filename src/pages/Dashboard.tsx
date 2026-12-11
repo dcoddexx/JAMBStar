@@ -432,13 +432,15 @@ export const Dashboard: React.FC = () => {
       if (profile?.account_name) setAccountName(profile.account_name)
       if (profile?.bank_details_updated_at) setBankDetailsUpdatedAt(profile.bank_details_updated_at)
 
-      // Fetch own partner applications
-      const { data: ownApps } = await supabase
+      // Fetch latest partner application for current user (profile partner_tier remains source of truth)
+      const { data: latestApp } = await supabase
         .from('partner_applications')
         .select('*')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
-      if (ownApps) setMyPartnerApps(ownApps as PartnerApplicationRow[])
+        .limit(1)
+        .maybeSingle()
+      setMyPartnerApps(latestApp ? [latestApp as PartnerApplicationRow] : [])
 
       if (profile?.monetization_status === 'active') {
         fetchWalletAndMonetization(user.id)
@@ -447,6 +449,12 @@ export const Dashboard: React.FC = () => {
       if (activeTab === 'notices') {
         const nowIso = new Date().toISOString()
         setLastReadNotices(nowIso)
+        window.dispatchEvent(new Event('notices_read'))
+        supabase
+          .from('profiles')
+          .update({ last_read_notices: nowIso })
+          .eq('id', user.id)
+          .then(() => {})
       } else {
         setLastReadNotices(profile?.last_read_notices || null)
       }
@@ -808,12 +816,14 @@ export const Dashboard: React.FC = () => {
       })
       setAppBrandName('')
       setAppAudienceInfo('')
-      const { data: ownApps } = await supabase
+      const { data: latestApp } = await supabase
         .from('partner_applications')
         .select('*')
         .eq('user_id', currentUser.id)
         .order('created_at', { ascending: false })
-      if (ownApps) setMyPartnerApps(ownApps as PartnerApplicationRow[])
+        .limit(1)
+        .maybeSingle()
+      setMyPartnerApps(latestApp ? [latestApp as PartnerApplicationRow] : [])
     } catch (err: unknown) {
       const errObj = err as Error
       setAppMessage({ type: 'error', text: errObj.message || 'Failed to submit application.' })
@@ -1355,6 +1365,64 @@ export const Dashboard: React.FC = () => {
           )
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${currentUser.id}`,
+        },
+        (payload) => {
+          const p = payload.new as Database['public']['Tables']['profiles']['Row']
+          if (!p) return
+          const isProNow = p.tier === 'pro' || p.is_pro === true
+          setUserTier(isProNow ? 'pro' : 'free')
+          if (p.monetization_status) setMonetizationStatus(p.monetization_status)
+          if (p.referral_code !== undefined) setReferralCode(p.referral_code)
+          if (p.current_reward_rate) setCurrentRewardRate(Number(p.current_reward_rate) || 250)
+          setPendingTierOffer(p.pending_tier_offer ? Number(p.pending_tier_offer) : null)
+          if (p.account_label) setAccountLabel(p.account_label)
+          if (p.partner_tier) setPartnerTier(p.partner_tier)
+          if (p.organization_name !== undefined) setOrganizationName(p.organization_name)
+          if (p.coaching_settlement_mode !== undefined) setCoachingSettlementMode(p.coaching_settlement_mode)
+          if (p.custom_commission_rate !== undefined && p.custom_commission_rate !== null) {
+            setCustomCommissionRate(Number(p.custom_commission_rate))
+          }
+          if (Array.isArray(p.creator_milestones_awarded)) {
+            setCreatorMilestonesAwarded(p.creator_milestones_awarded)
+          }
+          if (p.monetization_status === 'active') {
+            fetchWalletAndMonetization(currentUser.id)
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'partner_applications',
+          filter: `user_id=eq.${currentUser.id}`,
+        },
+        (payload) => {
+          const appRow = payload.new as PartnerApplicationRow
+          if (!appRow?.id) return
+          setMyPartnerApps([appRow])
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'bulk_settlement_batches',
+          filter: `center_user_id=eq.${currentUser.id}`,
+        },
+        () => {
+          fetchWalletAndMonetization(currentUser.id)
+        }
+      )
       .subscribe()
 
     return () => {
@@ -1667,7 +1735,7 @@ export const Dashboard: React.FC = () => {
           >
             <span className="relative inline-flex items-center">
               <span>💬</span>
-              {hasUnreadMessages && (
+              {exactUnreadCount > 0 && hasUnreadMessages && (
                 <span className="absolute -top-1 -right-1.5 flex h-2.5 w-2.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
@@ -3176,16 +3244,16 @@ export const Dashboard: React.FC = () => {
                         const statusLabel =
                           p.status === 'completed'
                             ? p.payout_method === 'paystack_auto'
-                              ? 'Completed — Auto Paystack'
+                              ? 'Completed - Auto Paystack'
                               : p.payout_method === 'paystack_admin'
-                              ? 'Completed — Paystack'
-                              : 'Completed — Manual Bank Transfer'
+                              ? 'Completed - Paystack'
+                              : 'Completed - Manual Bank Transfer'
                             : p.status === 'processing'
                             ? 'Processing via Paystack'
                             : p.status === 'failed'
-                            ? 'Failed — Refunded to Wallet'
+                            ? 'Failed - Refunded to Wallet'
                             : p.status === 'rejected'
-                            ? 'Rejected — Refunded to Wallet'
+                            ? 'Rejected - Refunded to Wallet'
                             : 'Pending Admin Transfer'
 
                         const badgeClass =
@@ -3298,8 +3366,8 @@ export const Dashboard: React.FC = () => {
                                 {isBulkSettled
                                   ? 'Bulk Cash Settled'
                                   : isCompleted
-                                  ? 'Pro Subscribed — Credited'
-                                  : 'Signed Up (Free) — Awaiting Pro'}
+                                  ? 'Pro Subscribed - Credited'
+                                  : 'Signed Up (Free) - Awaiting Pro'}
                               </span>
                             </div>
                           </div>
@@ -3413,7 +3481,7 @@ export const Dashboard: React.FC = () => {
                 </div>
               </div>
 
-              {myPartnerApps.some((a) => a.status === 'pending') ? (
+              {partnerTier === 'student' && myPartnerApps[0]?.status === 'pending' ? (
                 <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
                   <div className="font-bold flex items-center gap-1.5">
                     <span>⏳</span>
@@ -3421,7 +3489,7 @@ export const Dashboard: React.FC = () => {
                   </div>
                   <p>
                     You have a pending application for{' '}
-                    <strong>{myPartnerApps.find((a) => a.status === 'pending')?.organization_or_brand_name}</strong>.
+                    <strong>{myPartnerApps[0]?.organization_or_brand_name}</strong>.
                     Our admin team will review and activate your partner tier shortly.
                   </p>
                 </div>
