@@ -12,6 +12,14 @@ export interface SystemSettings {
   auto_payout_enabled?: boolean
   auto_payout_max_amount?: number
   auto_approve_org_signup?: boolean
+  admin_email_alerts_enabled?: boolean
+  admin_alert_recipient_email?: string
+  email_alert_new_signup?: boolean
+  email_alert_pro_upgrade?: boolean
+  email_alert_partner_request?: boolean
+  email_alert_withdrawal?: boolean
+  email_alert_support_inquiry?: boolean
+  email_alert_security?: boolean
   updated_at: string
 }
 

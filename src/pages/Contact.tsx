@@ -371,22 +371,22 @@ export const Contact: React.FC = () => {
               <p className="flex items-center gap-2">
                 <span className="text-emerald-400">✉️</span>
                 <span>General Support:</span>
-                <a href="mailto:support@jambstar.com" className="text-emerald-300 underline font-mono">
-                  support@jambstar.com
+                <a href="mailto:support@jambstar.tech" className="text-emerald-300 underline font-mono">
+                  support@jambstar.tech
                 </a>
               </p>
               <p className="flex items-center gap-2">
                 <span className="text-emerald-400">🛡️</span>
                 <span>Data & Privacy:</span>
-                <a href="mailto:privacy@jambstar.com" className="text-emerald-300 underline font-mono">
-                  privacy@jambstar.com
+                <a href="mailto:privacy@jambstar.tech" className="text-emerald-300 underline font-mono">
+                  privacy@jambstar.tech
                 </a>
               </p>
               <p className="flex items-center gap-2">
                 <span className="text-emerald-400">⚖️</span>
                 <span>Legal & Disclaimers:</span>
-                <a href="mailto:legal@jambstar.com" className="text-emerald-300 underline font-mono">
-                  legal@jambstar.com
+                <a href="mailto:legal@jambstar.tech" className="text-emerald-300 underline font-mono">
+                  legal@jambstar.tech
                 </a>
               </p>
             </div>

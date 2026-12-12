@@ -558,6 +558,14 @@ export interface Database {
           auto_payout_enabled?: boolean
           auto_payout_max_amount?: number
           auto_approve_org_signup?: boolean
+          admin_email_alerts_enabled?: boolean
+          admin_alert_recipient_email?: string
+          email_alert_new_signup?: boolean
+          email_alert_pro_upgrade?: boolean
+          email_alert_partner_request?: boolean
+          email_alert_withdrawal?: boolean
+          email_alert_support_inquiry?: boolean
+          email_alert_security?: boolean
           updated_at: string
         }
         Insert: {
@@ -569,6 +577,14 @@ export interface Database {
           auto_payout_enabled?: boolean
           auto_payout_max_amount?: number
           auto_approve_org_signup?: boolean
+          admin_email_alerts_enabled?: boolean
+          admin_alert_recipient_email?: string
+          email_alert_new_signup?: boolean
+          email_alert_pro_upgrade?: boolean
+          email_alert_partner_request?: boolean
+          email_alert_withdrawal?: boolean
+          email_alert_support_inquiry?: boolean
+          email_alert_security?: boolean
           updated_at?: string
         }
         Update: {
@@ -580,6 +596,14 @@ export interface Database {
           auto_payout_enabled?: boolean
           auto_payout_max_amount?: number
           auto_approve_org_signup?: boolean
+          admin_email_alerts_enabled?: boolean
+          admin_alert_recipient_email?: string
+          email_alert_new_signup?: boolean
+          email_alert_pro_upgrade?: boolean
+          email_alert_partner_request?: boolean
+          email_alert_withdrawal?: boolean
+          email_alert_support_inquiry?: boolean
+          email_alert_security?: boolean
           updated_at?: string
         }
       }
@@ -972,6 +996,41 @@ export interface Database {
           updated_at?: string
         }
       }
+      admin_email_logs: {
+        Row: {
+          id: string
+          event_category: 'new_signup' | 'pro_upgrade' | 'partner_request' | 'withdrawal' | 'support_inquiry' | 'security' | 'test'
+          subject: string
+          recipient_email: string
+          provider: 'resend' | 'brevo' | 'none' | null
+          status: 'queued' | 'sent' | 'skipped' | 'failed'
+          error_message: string | null
+          metadata: Json
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          event_category: 'new_signup' | 'pro_upgrade' | 'partner_request' | 'withdrawal' | 'support_inquiry' | 'security' | 'test'
+          subject: string
+          recipient_email: string
+          provider?: 'resend' | 'brevo' | 'none' | null
+          status?: 'queued' | 'sent' | 'skipped' | 'failed'
+          error_message?: string | null
+          metadata?: Json
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          event_category?: 'new_signup' | 'pro_upgrade' | 'partner_request' | 'withdrawal' | 'support_inquiry' | 'security' | 'test'
+          subject?: string
+          recipient_email?: string
+          provider?: 'resend' | 'brevo' | 'none' | null
+          status?: 'queued' | 'sent' | 'skipped' | 'failed'
+          error_message?: string | null
+          metadata?: Json
+          created_at?: string
+        }
+      }
     }
     Functions: {
       validate_referral_code: {
@@ -1208,6 +1267,22 @@ export interface Database {
           title_template?: string
           message_template?: string
           is_enabled?: boolean
+          message?: string
+        }
+      }
+      super_admin_update_email_alert_settings: {
+        Args: {
+          p_enabled: boolean
+          p_recipient_email: string
+          p_new_signup: boolean
+          p_pro_upgrade: boolean
+          p_partner_request: boolean
+          p_withdrawal: boolean
+          p_support_inquiry: boolean
+          p_security: boolean
+        }
+        Returns: {
+          success: boolean
           message?: string
         }
       }

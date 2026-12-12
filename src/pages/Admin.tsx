@@ -19,6 +19,7 @@ type AdminNotificationRow = Database['public']['Tables']['admin_notifications'][
 type PartnerApplicationRow = Database['public']['Tables']['partner_applications']['Row']
 type BulkSettlementBatchRow = Database['public']['Tables']['bulk_settlement_batches']['Row']
 type NotificationTemplateRow = Database['public']['Tables']['notification_templates']['Row']
+type AdminEmailLogRow = Database['public']['Tables']['admin_email_logs']['Row']
 
 const ADMIN_PERMISSIONS_CATALOG = [
   {
@@ -313,6 +314,21 @@ export const Admin: React.FC = () => {
   const [savingTemplateKey, setSavingTemplateKey] = useState<string | null>(null)
   const [templateMsg, setTemplateMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [securityAlertsViewed, setSecurityAlertsViewed] = useState<boolean>(false)
+
+  // Super Admin Email Audit Alerts State
+  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean>(true)
+  const [emailAlertRecipient, setEmailAlertRecipient] = useState<string>('')
+  const [emailAlertNewSignup, setEmailAlertNewSignup] = useState<boolean>(true)
+  const [emailAlertProUpgrade, setEmailAlertProUpgrade] = useState<boolean>(true)
+  const [emailAlertPartnerRequest, setEmailAlertPartnerRequest] = useState<boolean>(true)
+  const [emailAlertWithdrawal, setEmailAlertWithdrawal] = useState<boolean>(true)
+  const [emailAlertSupportInquiry, setEmailAlertSupportInquiry] = useState<boolean>(true)
+  const [emailAlertSecurity, setEmailAlertSecurity] = useState<boolean>(true)
+  const [adminEmailLogs, setAdminEmailLogs] = useState<AdminEmailLogRow[]>([])
+  const [loadingEmailAlerts, setLoadingEmailAlerts] = useState<boolean>(false)
+  const [savingEmailAlerts, setSavingEmailAlerts] = useState<boolean>(false)
+  const [sendingTestEmail, setSendingTestEmail] = useState<boolean>(false)
+  const [emailAlertMsg, setEmailAlertMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // User Management State
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -1721,6 +1737,117 @@ export const Admin: React.FC = () => {
     }
   }
 
+  const fetchEmailAlertSettingsAndLogs = async () => {
+    if (!isSuperAdmin) return
+    setLoadingEmailAlerts(true)
+    try {
+      const [{ data: sysData }, { data: logData }] = await Promise.all([
+        supabase
+          .from('system_settings')
+          .select(
+            'admin_email_alerts_enabled, admin_alert_recipient_email, email_alert_new_signup, email_alert_pro_upgrade, email_alert_partner_request, email_alert_withdrawal, email_alert_support_inquiry, email_alert_security'
+          )
+          .eq('id', 'global')
+          .maybeSingle(),
+        supabase
+          .from('admin_email_logs')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(20),
+      ])
+
+      if (sysData) {
+        setEmailAlertsEnabled(sysData.admin_email_alerts_enabled !== false)
+        setEmailAlertRecipient(sysData.admin_alert_recipient_email || currentUser?.email || '')
+        setEmailAlertNewSignup(sysData.email_alert_new_signup !== false)
+        setEmailAlertProUpgrade(sysData.email_alert_pro_upgrade !== false)
+        setEmailAlertPartnerRequest(sysData.email_alert_partner_request !== false)
+        setEmailAlertWithdrawal(sysData.email_alert_withdrawal !== false)
+        setEmailAlertSupportInquiry(sysData.email_alert_support_inquiry !== false)
+        setEmailAlertSecurity(sysData.email_alert_security !== false)
+      }
+      if (logData) {
+        setAdminEmailLogs(logData as AdminEmailLogRow[])
+      }
+    } catch (err) {
+      console.error('Error loading email alert settings:', err)
+    } finally {
+      setLoadingEmailAlerts(false)
+    }
+  }
+
+  const handleSaveEmailAlertSettings = async () => {
+    if (!isSuperAdmin) return
+    setSavingEmailAlerts(true)
+    setEmailAlertMsg(null)
+    try {
+      const { data, error } = await supabase.rpc('super_admin_update_email_alert_settings', {
+        p_enabled: emailAlertsEnabled,
+        p_recipient_email: emailAlertRecipient.trim(),
+        p_new_signup: emailAlertNewSignup,
+        p_pro_upgrade: emailAlertProUpgrade,
+        p_partner_request: emailAlertPartnerRequest,
+        p_withdrawal: emailAlertWithdrawal,
+        p_support_inquiry: emailAlertSupportInquiry,
+        p_security: emailAlertSecurity,
+      })
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Failed to save email alert settings.')
+      setEmailAlertMsg({ type: 'success', text: 'Email alert settings saved successfully.' })
+    } catch (err: unknown) {
+      const e = err as Error
+      setEmailAlertMsg({ type: 'error', text: e.message || 'Could not save email alert settings.' })
+    } finally {
+      setSavingEmailAlerts(false)
+    }
+  }
+
+  const handleSendTestEmailAlert = async () => {
+    if (!isSuperAdmin) return
+    setSendingTestEmail(true)
+    setEmailAlertMsg(null)
+    try {
+      const targetEmail = emailAlertRecipient.trim() || currentUser?.email || ''
+      const { data, error } = await supabase.functions.invoke('send-admin-alert-email', {
+        body: {
+          is_test: true,
+          category: 'test',
+          subject: 'JAMBStar Test Email Audit Alert',
+          summary: 'This is a test audit notification triggered from the JAMBStar Super Admin Portal.',
+          recipient_email: targetEmail,
+          details: {
+            'Triggered By': currentUser?.email || 'Super Admin',
+            'Recipient': targetEmail || 'Default Super Admin',
+            'Platform': 'JAMBStar (jambstar.tech)',
+          },
+        },
+      })
+      if (error) throw error
+      if (data?.status === 'sent') {
+        setEmailAlertMsg({
+          type: 'success',
+          text: `Test email sent via ${data.provider} to ${data.recipient}!`,
+        })
+      } else if (data?.status === 'skipped') {
+        setEmailAlertMsg({
+          type: 'error',
+          text: data.message || 'No RESEND_API_KEY or BREVO_API_KEY secret configured yet.',
+        })
+      } else {
+        setEmailAlertMsg({
+          type: 'error',
+          text: data?.error || 'Failed to send test email. Check Recent Email Delivery Logs below.',
+        })
+      }
+      fetchEmailAlertSettingsAndLogs()
+    } catch (err: unknown) {
+      const e = err as Error
+      setEmailAlertMsg({ type: 'error', text: e.message || 'Could not invoke send-admin-alert-email.' })
+    } finally {
+      setSendingTestEmail(false)
+    }
+  }
+
   const handleToggleAutoApproveOrg = async () => {
     if (!isSuperAdmin) return
     const nextVal = !autoApproveOrgSignup
@@ -3022,6 +3149,9 @@ export const Admin: React.FC = () => {
             if (canManageNotifications) {
               fetchNotificationTemplates()
             }
+            if (isSuperAdmin) {
+              fetchEmailAlertSettingsAndLogs()
+            }
           }}
           className={`shrink-0 py-3 px-4 sm:px-5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'notifications'
@@ -4158,6 +4288,188 @@ export const Admin: React.FC = () => {
       {/* ======================================================================= */}
       {activeTab === 'notifications' && (
         <div className="space-y-6">
+          {isSuperAdmin && (
+            <div className="bg-white p-5 sm:p-6 rounded-2xl border border-indigo-200 shadow-2xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    Super Admin Only
+                  </div>
+                  <h2 className="text-lg font-bold text-gray-900 mt-1 flex items-center gap-2">
+                    <span>📧</span>
+                    <span>Automated Admin Email Alerts (Free Tier)</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Receive real-time audit emails via Resend or Brevo when critical sign-ups, Pro upgrades, partner requests, withdrawals, support inquiries, or security events occur.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2.5 cursor-pointer self-start sm:self-center">
+                  <span className="text-xs font-bold text-gray-700">
+                    {emailAlertsEnabled ? 'Alerts ON' : 'Alerts OFF'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEmailAlertsEnabled((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                      emailAlertsEnabled ? 'bg-emerald-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        emailAlertsEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </label>
+              </div>
+
+              {emailAlertMsg && (
+                <div
+                  className={`p-3.5 rounded-xl text-xs sm:text-sm flex items-center justify-between border ${
+                    emailAlertMsg.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  <span>{emailAlertMsg.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setEmailAlertMsg(null)}
+                    className="text-gray-400 hover:text-gray-600 text-sm font-bold cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-gray-700">
+                  Alert Recipient Email
+                </label>
+                <input
+                  type="email"
+                  value={emailAlertRecipient}
+                  onChange={(e) => setEmailAlertRecipient(e.target.value)}
+                  placeholder={currentUser?.email || 'admin@jambstar.tech'}
+                  className="w-full max-w-lg px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  Tip: Before verifying <span className="font-mono">jambstar.tech</span> in Resend, enter your Resend account email. Once you verify <span className="font-mono">jambstar.tech</span> in Resend and set <span className="font-mono">ALERT_FROM_EMAIL=JAMBStar Alerts &lt;alerts@jambstar.tech&gt;</span>, you can route alerts to <span className="font-mono">support@jambstar.tech</span> or any inbox.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {[
+                  { label: 'New User Sign-Ups', checked: emailAlertNewSignup, setter: setEmailAlertNewSignup },
+                  { label: 'Pro Package Upgrades', checked: emailAlertProUpgrade, setter: setEmailAlertProUpgrade },
+                  { label: 'Partner & Bulk Coaching Batches', checked: emailAlertPartnerRequest, setter: setEmailAlertPartnerRequest },
+                  { label: 'Withdrawal Requests', checked: emailAlertWithdrawal, setter: setEmailAlertWithdrawal },
+                  { label: 'Contact Page Support Inquiries', checked: emailAlertSupportInquiry, setter: setEmailAlertSupportInquiry },
+                  { label: 'Security & Audit Events', checked: emailAlertSecurity, setter: setEmailAlertSecurity },
+                ].map((item) => (
+                  <label
+                    key={item.label}
+                    className="flex items-center justify-between gap-2 p-3 rounded-xl border border-gray-200 bg-slate-50/70 cursor-pointer"
+                  >
+                    <span className="text-xs font-semibold text-gray-800">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      onChange={(e) => item.setter(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-600 rounded cursor-pointer"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={handleSaveEmailAlertSettings}
+                  disabled={savingEmailAlerts || loadingEmailAlerts}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {savingEmailAlerts ? 'Saving...' : 'Save Email Alert Settings'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSendTestEmailAlert}
+                  disabled={sendingTestEmail}
+                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {sendingTestEmail ? 'Sending Test...' : 'Send Test Email'}
+                </button>
+                <button
+                  type="button"
+                  onClick={fetchEmailAlertSettingsAndLogs}
+                  disabled={loadingEmailAlerts}
+                  className="px-3.5 py-2.5 rounded-xl border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                >
+                  {loadingEmailAlerts ? 'Refreshing...' : '↻ Refresh Logs'}
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-gray-100 space-y-2">
+                <div className="text-xs font-bold text-gray-700">Recent Email Delivery Logs</div>
+                {adminEmailLogs.length === 0 ? (
+                  <p className="text-xs text-gray-500">No email alerts logged yet.</p>
+                ) : (
+                  <div className="w-full overflow-x-auto rounded-xl border border-gray-200">
+                    <table className="w-full min-w-[600px] text-left text-xs">
+                      <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase text-[10px]">
+                        <tr>
+                          <th className="py-2.5 px-3">Time</th>
+                          <th className="py-2.5 px-3">Category</th>
+                          <th className="py-2.5 px-3">Subject</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3">Details / Tip</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {adminEmailLogs.map((log) => (
+                          <tr key={log.id} className="hover:bg-gray-50/70">
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-gray-500 whitespace-nowrap">
+                              {new Date(log.created_at).toLocaleString('en-GB', {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] text-gray-700 whitespace-nowrap">
+                              {log.event_category}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-gray-900 max-w-[220px] truncate">
+                              {log.subject}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                  log.status === 'sent'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : log.status === 'skipped'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : log.status === 'failed'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {log.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] text-gray-500 max-w-[240px] truncate" title={log.error_message || ''}>
+                              {log.error_message || (log.provider ? `via ${log.provider}` : 'Queued')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {!canManageNotifications ? (
             <div className="bg-white p-12 text-center rounded-2xl border border-gray-200 shadow-sm space-y-3">
               <span className="text-4xl">🔒</span>

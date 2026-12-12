@@ -160,8 +160,8 @@ export const PrivacyPolicy: React.FC = () => {
           </p>
           <p>
             You have the right to request access to the personal data we hold about you, request corrections to inaccurate records, or request the deletion of your account and test history. To exercise any of these rights, please contact our Data Protection Officer at{" "}
-            <a href="mailto:privacy@jambstar.com" className="text-emerald-700 font-semibold underline">
-              privacy@jambstar.com
+            <a href="mailto:privacy@jambstar.tech" className="text-emerald-700 font-semibold underline">
+              privacy@jambstar.tech
             </a>
             .
           </p>
@@ -189,8 +189,8 @@ export const PrivacyPolicy: React.FC = () => {
           </p>
           <div className="mt-4 pt-4 border-t border-slate-800 text-xs text-slate-300 space-y-1">
             <p><strong>JAMBStar Educational Technologies</strong></p>
-            <p>Email: <a href="mailto:privacy@jambstar.com" className="text-emerald-400 underline">privacy@jambstar.com</a></p>
-            <p>Publisher Support: <a href="mailto:support@jambstar.com" className="text-emerald-400 underline">support@jambstar.com</a></p>
+            <p>Email: <a href="mailto:privacy@jambstar.tech" className="text-emerald-400 underline">privacy@jambstar.tech</a></p>
+            <p>Publisher Support: <a href="mailto:support@jambstar.tech" className="text-emerald-400 underline">support@jambstar.tech</a></p>
             <p>Lagos, Nigeria</p>
           </div>
         </section>

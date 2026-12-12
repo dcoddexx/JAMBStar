@@ -33,7 +33,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
   const paystackConfig = {
     reference: paymentReference,
-    email: user?.email || 'candidate@jambstar.com',
+    email: user?.email || 'candidate@jambstar.tech',
     amount: 100000, // ₦1,000 in kobo
     publicKey: paystackPublicKey,
     metadata: {

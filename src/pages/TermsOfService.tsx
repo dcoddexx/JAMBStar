@@ -203,8 +203,8 @@ export const TermsOfService: React.FC = () => {
           </p>
           <div className="mt-4 pt-4 border-t border-slate-800 text-xs text-slate-300 space-y-1">
             <p><strong>Legal & Compliance Department</strong></p>
-            <p>Email: <a href="mailto:legal@jambstar.com" className="text-emerald-400 underline">legal@jambstar.com</a></p>
-            <p>Support: <a href="mailto:support@jambstar.com" className="text-emerald-400 underline">support@jambstar.com</a></p>
+            <p>Email: <a href="mailto:legal@jambstar.tech" className="text-emerald-400 underline">legal@jambstar.tech</a></p>
+            <p>Support: <a href="mailto:support@jambstar.tech" className="text-emerald-400 underline">support@jambstar.tech</a></p>
             <p>JAMBStar Educational Technologies • Lagos, Nigeria</p>
           </div>
         </section>

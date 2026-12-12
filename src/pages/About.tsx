@@ -163,7 +163,7 @@ export const About: React.FC = () => {
             <li>
               <strong>Corrections &amp; Accountability:</strong> Candidates and educators can report any
               discrepancy directly via our <Link to="/contact" className="text-emerald-700 font-semibold underline">Contact page</Link> or{" "}
-              <a href="mailto:academic@jambstar.com" className="text-emerald-700 font-semibold underline">academic@jambstar.com</a>.
+              <a href="mailto:academic@jambstar.tech" className="text-emerald-700 font-semibold underline">academic@jambstar.tech</a>.
               Verified corrections are published within 24 hours.
             </li>
           </ul>
@@ -210,16 +210,16 @@ export const About: React.FC = () => {
               <span className="block font-bold text-slate-100 uppercase tracking-wider text-[10px]">
                 Support & Candidate Helpdesk:
               </span>
-              <a href="mailto:support@jambstar.com" className="text-emerald-400 underline font-mono">
-                support@jambstar.com
+              <a href="mailto:support@jambstar.tech" className="text-emerald-400 underline font-mono">
+                support@jambstar.tech
               </a>
             </div>
             <div>
               <span className="block font-bold text-slate-100 uppercase tracking-wider text-[10px]">
                 Academic & Question Feedback:
               </span>
-              <a href="mailto:academic@jambstar.com" className="text-emerald-400 underline font-mono">
-                academic@jambstar.com
+              <a href="mailto:academic@jambstar.tech" className="text-emerald-400 underline font-mono">
+                academic@jambstar.tech
               </a>
             </div>
           </div>
