@@ -18,6 +18,7 @@ import Contact from "./pages/Contact";
 import Pricing from "./pages/Pricing";
 import Settings from "./pages/Settings";
 import ResetPassword from "./pages/ResetPassword";
+import AuthCallback from "./pages/AuthCallback";
 import StudyGuides from "./pages/StudyGuides";
 import StudyGuideDetail from "./pages/StudyGuideDetail";
 import PastQuestions from "./pages/PastQuestions";
@@ -33,7 +34,7 @@ interface AuthUser {
   email?: string;
 }
 
-const NOINDEX_PREFIXES = ["/dashboard", "/admin", "/admin-portal", "/settings", "/reset-password"];
+const NOINDEX_PREFIXES = ["/dashboard", "/admin", "/admin-portal", "/settings", "/reset-password", "/auth/callback"];
 
 const RouteRobotsManager: React.FC = () => {
   const { pathname } = useLocation();
@@ -61,6 +62,7 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
   user: AuthUser | null;
   loading: boolean;
+  mfaRequired?: boolean;
   redirectTo?: string;
 }
 
@@ -68,6 +70,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   user,
   loading,
+  mfaRequired = false,
   redirectTo = "/?auth=signup",
 }) => {
   if (loading) {
@@ -85,6 +88,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to={redirectTo} replace />;
   }
 
+  if (mfaRequired) {
+    return <Navigate to="/?mfa=required" replace />;
+  }
+
   return <>{children}</>;
 };
 
@@ -97,6 +104,7 @@ interface AdminRouteProps {
   user: AuthUser | null;
   role: string | null;
   loading: boolean;
+  mfaRequired?: boolean;
 }
 
 const AdminRoute: React.FC<AdminRouteProps> = ({
@@ -104,6 +112,7 @@ const AdminRoute: React.FC<AdminRouteProps> = ({
   user,
   role,
   loading,
+  mfaRequired = false,
 }) => {
   if (loading) {
     return (
@@ -118,6 +127,10 @@ const AdminRoute: React.FC<AdminRouteProps> = ({
 
   if (!user) {
     return <Navigate to="/" replace />;
+  }
+
+  if (mfaRequired) {
+    return <Navigate to="/?mfa=required" replace />;
   }
 
   // Authorize access if user has admin or super_admin role (normalized case-insensitively)
@@ -160,7 +173,17 @@ const App: React.FC = () => {
     null,
   );
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [mfaRequired, setMfaRequired] = useState<boolean>(false);
   const [systemSettings, setSystemSettings] = useState<SystemSettings | null>(null);
+
+  const checkMfaStatus = async (): Promise<boolean> => {
+    try {
+      const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      return Boolean(aalData && aalData.nextLevel === "aal2" && aalData.currentLevel !== "aal2");
+    } catch {
+      return false;
+    }
+  };
 
   const checkMaintenance = async () => {
     try {
@@ -212,14 +235,19 @@ const App: React.FC = () => {
             setUser({ id: session.user.id, email: session.user.email });
           }
           // Re-query profiles table directly to get latest live role on page refresh
-          const userRole = await fetchUserRole(session.user.id);
+          const [userRole, needsMfa] = await Promise.all([
+            fetchUserRole(session.user.id),
+            checkMfaStatus(),
+          ]);
           if (isMounted) {
             setRole(userRole);
+            setMfaRequired(needsMfa);
           }
         } else {
           if (isMounted) {
             setUser(null);
             setRole(null);
+            setMfaRequired(false);
           }
         }
       } catch (err) {
@@ -241,14 +269,19 @@ const App: React.FC = () => {
           setUser({ id: session.user.id, email: session.user.email });
         }
         // Re-query profiles table whenever session changes
-        const userRole = await fetchUserRole(session.user.id);
+        const [userRole, needsMfa] = await Promise.all([
+          fetchUserRole(session.user.id),
+          checkMfaStatus(),
+        ]);
         if (isMounted) {
           setRole(userRole);
+          setMfaRequired(needsMfa);
         }
       } else {
         if (isMounted) {
           setUser(null);
           setRole(null);
+          setMfaRequired(false);
         }
       }
       if (isMounted) {
@@ -263,8 +296,12 @@ const App: React.FC = () => {
         data: { session },
       } = await supabase.auth.getSession();
       if (session?.user && isMounted) {
-        const liveRole = await fetchUserRole(session.user.id);
+        const [liveRole, needsMfa] = await Promise.all([
+          fetchUserRole(session.user.id),
+          checkMfaStatus(),
+        ]);
         setRole(liveRole);
+        setMfaRequired(needsMfa);
       }
     };
 
@@ -316,7 +353,7 @@ const App: React.FC = () => {
               path="/dashboard"
               element={
                 <MaintenanceGuard settings={systemSettings} isAdmin={isPrivilegedAdmin} onRefresh={setSystemSettings}>
-                  <ProtectedRoute user={user} loading={authLoading} redirectTo="/?auth=signup">
+                  <ProtectedRoute user={user} loading={authLoading} mfaRequired={mfaRequired} redirectTo="/?auth=signup">
                     <Dashboard />
                   </ProtectedRoute>
                 </MaintenanceGuard>
@@ -327,7 +364,7 @@ const App: React.FC = () => {
               path="/settings"
               element={
                 <MaintenanceGuard settings={systemSettings} isAdmin={isPrivilegedAdmin} onRefresh={setSystemSettings}>
-                  <ProtectedRoute user={user} loading={authLoading} redirectTo="/?auth=signup">
+                  <ProtectedRoute user={user} loading={authLoading} mfaRequired={mfaRequired} redirectTo="/?auth=signup">
                     <Settings />
                   </ProtectedRoute>
                 </MaintenanceGuard>
@@ -346,6 +383,9 @@ const App: React.FC = () => {
             {/* Direct Login Shortcut */}
             <Route path="/login" element={<Navigate to="/?auth=login" replace />} />
 
+            {/* Google OAuth PKCE Callback Route */}
+            <Route path="/auth/callback" element={<AuthCallback />} />
+
             {/* Password Recovery Route */}
             <Route path="/reset-password" element={<ResetPassword />} />
 
@@ -353,7 +393,7 @@ const App: React.FC = () => {
             <Route
               path="/admin"
               element={
-                <AdminRoute user={user} role={role} loading={authLoading}>
+                <AdminRoute user={user} role={role} loading={authLoading} mfaRequired={mfaRequired}>
                   <Admin />
                 </AdminRoute>
               }
@@ -361,7 +401,7 @@ const App: React.FC = () => {
             <Route
               path="/admin-portal"
               element={
-                <AdminRoute user={user} role={role} loading={authLoading}>
+                <AdminRoute user={user} role={role} loading={authLoading} mfaRequired={mfaRequired}>
                   <Admin />
                 </AdminRoute>
               }

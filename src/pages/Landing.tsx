@@ -55,6 +55,12 @@ export const Landing: React.FC = () => {
   const [mfaFactorId, setMfaFactorId] = useState<string>("");
   const [mfaCode, setMfaCode] = useState<string>("");
   const [verifyingMfa, setVerifyingMfa] = useState<boolean>(false);
+  const [googleLoading, setGoogleLoading] = useState<boolean>(false);
+
+  // Detect embedded social/in-app WebViews where Google OAuth is often blocked
+  const isEmbeddedWebView =
+    typeof navigator !== "undefined" &&
+    /FBAN|FBAV|Instagram|TikTok|BytedanceWebview|musical_ly/i.test(navigator.userAgent || "");
 
   const validateCode = useCallback(async (codeToValidate: string) => {
     const clean = codeToValidate.trim().toUpperCase();
@@ -192,6 +198,24 @@ export const Landing: React.FC = () => {
         } = await supabase.auth.getSession();
 
         if (session?.user) {
+          // If user has TOTP 2FA enabled and is still at AAL1 (e.g. returning Google OAuth user), trigger MFA challenge
+          try {
+            const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+            if (aalData && aalData.nextLevel === "aal2" && aalData.currentLevel !== "aal2") {
+              const { data: factors } = await supabase.auth.mfa.listFactors();
+              const totp = factors?.totp?.[0];
+              if (totp) {
+                setMfaFactorId(totp.id);
+                setMfaChallengeMode(true);
+                setCurrentUser(null);
+                setCheckingSession(false);
+                return;
+              }
+            }
+          } catch (mfaErr) {
+            console.warn("Session MFA check note:", mfaErr);
+          }
+
           const { data: profile } = await supabase
             .from("profiles")
             .select("full_name, track, role")
@@ -434,6 +458,40 @@ export const Landing: React.FC = () => {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setGoogleLoading(true);
+    try {
+      // Persist referral & account selection across OAuth redirect
+      try {
+        if (referralMode === "code" && referralCodeInput.trim()) {
+          localStorage.setItem("jambstar_referral_code", referralCodeInput.trim().toUpperCase());
+        }
+        localStorage.setItem("jambstar_oauth_account_label", accountLabel);
+        if (accountLabel === "organization" && organizationName.trim()) {
+          localStorage.setItem("jambstar_oauth_org_name", organizationName.trim());
+        } else {
+          localStorage.removeItem("jambstar_oauth_org_name");
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`,
+        },
+      });
+      if (error) throw error;
+    } catch (err: unknown) {
+      const e = err as Error;
+      setErrorMessage(e.message || "Could not start Google sign-in. Please try again.");
+      setGoogleLoading(false);
     }
   };
 
@@ -767,6 +825,62 @@ export const Landing: React.FC = () => {
                     ✓
                   </span>
                   <div className="flex-1 font-medium">{successMessage}</div>
+                </div>
+              )}
+
+              {/* Embedded In-App Browser Notice for Google OAuth */}
+              {mode !== "forgot_password" && isEmbeddedWebView && (
+                <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-relaxed">
+                  <strong>In-App Browser Detected:</strong> Google sign-in may be blocked inside Instagram, Facebook, or TikTok browsers. Tap the menu (•••) and choose <strong>Open in Chrome / Safari</strong>, or sign in with Email &amp; Password below.
+                </div>
+              )}
+
+              {/* Continue with Google OAuth Button (above Email/Password) */}
+              {mode !== "forgot_password" && (
+                <div className="mb-4 space-y-3">
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={googleLoading || loading}
+                    className="w-full py-2.5 px-4 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 font-bold text-sm shadow-2xs transition-all cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-50"
+                  >
+                    {googleLoading ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
+                        <span>Connecting to Google...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                          />
+                        </svg>
+                        <span>Continue with Google</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-grow border-t border-gray-200" />
+                    <span className="shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                      or with email
+                    </span>
+                    <div className="flex-grow border-t border-gray-200" />
+                  </div>
                 </div>
               )}
 

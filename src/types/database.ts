@@ -29,6 +29,7 @@ export interface Database {
           can_process_payouts?: boolean
           can_manage_partners?: boolean
           can_manage_notifications?: boolean
+          onboarding_completed?: boolean
           paystack_recipient_code?: string | null
           account_label?: 'individual' | 'organization'
           partner_tier?: 'student' | 'creator' | 'coaching_center'
@@ -71,6 +72,7 @@ export interface Database {
           can_process_payouts?: boolean
           can_manage_partners?: boolean
           can_manage_notifications?: boolean
+          onboarding_completed?: boolean
           paystack_recipient_code?: string | null
           monetization_status?: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at?: string | null
@@ -107,6 +109,7 @@ export interface Database {
           can_process_payouts?: boolean
           can_manage_partners?: boolean
           can_manage_notifications?: boolean
+          onboarding_completed?: boolean
           paystack_recipient_code?: string | null
           monetization_status?: 'none' | 'invited' | 'active' | 'declined'
           monetization_invited_at?: string | null
@@ -1280,6 +1283,20 @@ export interface Database {
           p_withdrawal: boolean
           p_support_inquiry: boolean
           p_security: boolean
+        }
+        Returns: {
+          success: boolean
+          message?: string
+        }
+      }
+      complete_oauth_onboarding: {
+        Args: {
+          p_full_name: string
+          p_track: 'Science' | 'Arts' | 'Commercial'
+          p_gender: 'male' | 'female'
+          p_account_label: 'individual' | 'organization'
+          p_organization_name?: string | null
+          p_referral_code?: string | null
         }
         Returns: {
           success: boolean

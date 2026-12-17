@@ -181,6 +181,19 @@ export const Dashboard: React.FC = () => {
   const [myPartnerApps, setMyPartnerApps] = useState<PartnerApplicationRow[]>([])
   const [myBulkBatches, setMyBulkBatches] = useState<BulkSettlementBatchRow[]>([])
 
+  // One-Time Post-OAuth Onboarding Modal State
+  const [showOAuthOnboardingModal, setShowOAuthOnboardingModal] = useState<boolean>(false)
+  const [oauthFullName, setOauthFullName] = useState<string>('')
+  const [oauthTrack, setOauthTrack] = useState<'Science' | 'Arts' | 'Commercial'>('Science')
+  const [oauthGender, setOauthGender] = useState<'male' | 'female'>('male')
+  const [oauthAccountLabel, setOauthAccountLabel] = useState<'individual' | 'organization'>('individual')
+  const [oauthOrgName, setOauthOrgName] = useState<string>('')
+  const [oauthReferralMode, setOauthReferralMode] = useState<'code' | 'none'>('none')
+  const [oauthReferralCode, setOauthReferralCode] = useState<string>('')
+  const [oauthHasExistingReferrer, setOauthHasExistingReferrer] = useState<boolean>(false)
+  const [savingOAuthOnboarding, setSavingOAuthOnboarding] = useState<boolean>(false)
+  const [oauthOnboardingError, setOauthOnboardingError] = useState<string | null>(null)
+
   // Partner Application Form State
   const [appTier, setAppTier] = useState<'creator' | 'coaching_center'>('creator')
   const [appBrandName, setAppBrandName] = useState<string>('')
@@ -387,9 +400,33 @@ export const Dashboard: React.FC = () => {
       // Read profile for greeting, subscription tier, and monetization fields
       const { data: profile } = await supabase
         .from('profiles')
-        .select('full_name, track, tier, is_pro, monetization_status, referral_code, current_reward_rate, pending_tier_offer, account_label, partner_tier, organization_name, coaching_settlement_mode, custom_commission_rate, creator_milestones_awarded, bank_name, bank_code, account_number, account_name, bank_details_updated_at, last_read_notices')
+        .select('full_name, track, gender, tier, is_pro, referred_by, onboarding_completed, monetization_status, referral_code, current_reward_rate, pending_tier_offer, account_label, partner_tier, organization_name, coaching_settlement_mode, custom_commission_rate, creator_milestones_awarded, bank_name, bank_code, account_number, account_name, bank_details_updated_at, last_read_notices')
         .eq('id', user.id)
         .maybeSingle()
+
+      if (profile?.onboarding_completed === false) {
+        setOauthFullName(profile.full_name || user.user_metadata?.full_name || user.user_metadata?.name || '')
+        setOauthTrack((profile.track as 'Science' | 'Arts' | 'Commercial') || 'Science')
+        setOauthGender((profile.gender as 'male' | 'female') || 'male')
+        setOauthHasExistingReferrer(Boolean(profile.referred_by))
+        try {
+          const savedLabel = localStorage.getItem('jambstar_oauth_account_label')
+          const savedOrg = localStorage.getItem('jambstar_oauth_org_name') || ''
+          const savedRef = localStorage.getItem('jambstar_referral_code') || ''
+          setOauthAccountLabel(savedLabel === 'organization' ? 'organization' : 'individual')
+          setOauthOrgName(savedOrg)
+          if (!profile.referred_by && savedRef.trim()) {
+            setOauthReferralMode('code')
+            setOauthReferralCode(savedRef.trim().toUpperCase())
+          } else {
+            setOauthReferralMode('none')
+            setOauthReferralCode('')
+          }
+        } catch {
+          // ignore storage read errors
+        }
+        setShowOAuthOnboardingModal(true)
+      }
 
       const isProUser = profile?.tier === 'pro' || profile?.is_pro === true
       setUserTier(isProUser ? 'pro' : 'free')
@@ -829,6 +866,61 @@ export const Dashboard: React.FC = () => {
       setAppMessage({ type: 'error', text: errObj.message || 'Failed to submit application.' })
     } finally {
       setSubmittingApp(false)
+    }
+  }
+
+  const handleCompleteOAuthOnboarding = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setOauthOnboardingError(null)
+
+    if (!oauthFullName.trim()) {
+      setOauthOnboardingError('Please enter your full name.')
+      return
+    }
+    if (oauthAccountLabel === 'organization' && !oauthOrgName.trim()) {
+      setOauthOnboardingError('Please enter your organization or center name.')
+      return
+    }
+    if (!oauthHasExistingReferrer && oauthReferralMode === 'code' && !oauthReferralCode.trim()) {
+      setOauthOnboardingError('Please enter your referral code or select No referral.')
+      return
+    }
+
+    setSavingOAuthOnboarding(true)
+    try {
+      const { data, error } = await supabase.rpc('complete_oauth_onboarding', {
+        p_full_name: oauthFullName.trim(),
+        p_track: oauthTrack,
+        p_gender: oauthGender,
+        p_account_label: oauthAccountLabel,
+        p_organization_name: oauthAccountLabel === 'organization' ? oauthOrgName.trim() : null,
+        p_referral_code:
+          !oauthHasExistingReferrer && oauthReferralMode === 'code'
+            ? oauthReferralCode.trim().toUpperCase()
+            : null,
+      })
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Could not complete profile setup.')
+
+      try {
+        localStorage.removeItem('jambstar_referral_code')
+        localStorage.removeItem('jambstar_oauth_account_label')
+        localStorage.removeItem('jambstar_oauth_org_name')
+      } catch {
+        // ignore storage errors
+      }
+
+      setAccountLabel(oauthAccountLabel)
+      if (oauthAccountLabel === 'organization') {
+        setOrganizationName(oauthOrgName.trim())
+      }
+      setCurrentUser((prev) => (prev ? { ...prev, full_name: oauthFullName.trim() } : prev))
+      setShowOAuthOnboardingModal(false)
+    } catch (err: unknown) {
+      const e = err as Error
+      setOauthOnboardingError(e.message || 'Failed to save your onboarding details.')
+    } finally {
+      setSavingOAuthOnboarding(false)
     }
   }
 
@@ -3735,6 +3827,167 @@ export const Dashboard: React.FC = () => {
           setUpgradeReasonMessage(null)
         }}
       />
+
+      {/* One-Time Post-OAuth Profile Onboarding Modal */}
+      {showOAuthOnboardingModal && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-[95%] sm:w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-7 space-y-5 shadow-2xl border border-gray-200 mx-auto">
+            <div className="space-y-1 border-b border-gray-100 pb-3">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Quick Setup
+              </span>
+              <h3 className="text-lg sm:text-xl font-black text-gray-900">
+                Complete Your JAMBStar Profile
+              </h3>
+              <p className="text-xs text-gray-500">
+                Confirm your UTME track, account type, and referral attribution to finish setting up your Google account.
+              </p>
+            </div>
+
+            {oauthOnboardingError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+                {oauthOnboardingError}
+              </div>
+            )}
+
+            <form onSubmit={handleCompleteOAuthOnboarding} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={oauthFullName}
+                  onChange={(e) => setOauthFullName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">UTME Track</label>
+                  <select
+                    value={oauthTrack}
+                    onChange={(e) => setOauthTrack(e.target.value as 'Science' | 'Arts' | 'Commercial')}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="Science">Science</option>
+                    <option value="Arts">Arts</option>
+                    <option value="Commercial">Commercial</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Gender</label>
+                  <select
+                    value={oauthGender}
+                    onChange={(e) => setOauthGender(e.target.value as 'male' | 'female')}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-700">Account Type</label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setOauthAccountLabel('individual')}
+                    className={`p-3 rounded-xl border text-left text-xs cursor-pointer ${
+                      oauthAccountLabel === 'individual'
+                        ? 'border-emerald-600 bg-emerald-50 font-bold text-emerald-900'
+                        : 'border-gray-200 bg-white text-gray-700'
+                    }`}
+                  >
+                    👤 Individual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOauthAccountLabel('organization')}
+                    className={`p-3 rounded-xl border text-left text-xs cursor-pointer ${
+                      oauthAccountLabel === 'organization'
+                        ? 'border-indigo-600 bg-indigo-50 font-bold text-indigo-900'
+                        : 'border-gray-200 bg-white text-gray-700'
+                    }`}
+                  >
+                    🏫 Organization
+                  </button>
+                </div>
+              </div>
+
+              {oauthAccountLabel === 'organization' && (
+                <div>
+                  <label className="block text-xs font-bold text-indigo-800 mb-1">
+                    Organization / Center Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={oauthOrgName}
+                    onChange={(e) => setOauthOrgName(e.target.value)}
+                    placeholder="e.g. Apex Scholars Tutorial Center"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              )}
+
+              {!oauthHasExistingReferrer && (
+                <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <label className="block text-xs font-bold text-gray-700">
+                    Were you referred by someone?
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOauthReferralMode('code')}
+                      className={`py-2 px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        oauthReferralMode === 'code'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                          : 'border-gray-200 bg-white text-gray-700'
+                      }`}
+                    >
+                      Yes, I have a code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOauthReferralMode('none')
+                        setOauthReferralCode('')
+                      }}
+                      className={`py-2 px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        oauthReferralMode === 'none'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                          : 'border-gray-200 bg-white text-gray-700'
+                      }`}
+                    >
+                      No referral
+                    </button>
+                  </div>
+                  {oauthReferralMode === 'code' && (
+                    <input
+                      type="text"
+                      value={oauthReferralCode}
+                      onChange={(e) => setOauthReferralCode(e.target.value.toUpperCase())}
+                      placeholder="Enter referral code (e.g. JSTAR-XXXX)"
+                      className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                    />
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingOAuthOnboarding}
+                className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                {savingOAuthOnboarding ? 'Saving Profile...' : 'Save & Continue to Dashboard'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Monetization Invitation & Onboarding Modal */}
       {showInviteModal && (
