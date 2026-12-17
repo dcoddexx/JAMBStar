@@ -80,7 +80,79 @@ Deno.serve(async (req: Request) => {
 
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey)
 
-    if (event === 'transfer.success' && data?.reference) {
+    if (event === 'charge.success' && data?.reference) {
+      if (data.status === 'success' && Number(data.amount) >= 100000 && data.currency === 'NGN') {
+        const meta = data.metadata || {}
+        let resolvedPlan: string | null =
+          typeof meta.plan === 'string' && meta.plan.trim() ? meta.plan.trim() : null
+
+        if (!resolvedPlan && Array.isArray(meta.custom_fields)) {
+          const planField = meta.custom_fields.find(
+            (f: { variable_name?: string; value?: unknown }) => f?.variable_name === 'plan'
+          )
+          if (planField && typeof planField.value === 'string' && planField.value.trim()) {
+            resolvedPlan = planField.value.trim()
+          }
+        }
+
+        // Accept 'pro_lifetime', 'pro', or absent plan (legacy in-flight checkouts)
+        if (resolvedPlan && resolvedPlan !== 'pro_lifetime' && resolvedPlan !== 'pro') {
+          return new Response(JSON.stringify({ received: true, skipped: 'non_pro_plan' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+
+        let resolvedUserId: string | null =
+          typeof meta.user_id === 'string' && meta.user_id.trim() ? meta.user_id.trim() : null
+
+        if (!resolvedUserId && Array.isArray(meta.custom_fields)) {
+          const userField = meta.custom_fields.find(
+            (f: { variable_name?: string; value?: unknown }) => f?.variable_name === 'user_id'
+          )
+          if (userField && typeof userField.value === 'string' && userField.value.trim()) {
+            resolvedUserId = userField.value.trim()
+          }
+        }
+
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+        if (!resolvedUserId || !uuidRegex.test(resolvedUserId)) {
+          console.warn('[paystack-webhook] charge.success missing valid user_id in metadata for ref:', data.reference)
+          return new Response(JSON.stringify({ received: true, skipped: 'missing_user_id' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+
+        const { data: upgradeRes, error: upgradeErr } = await supabaseAdmin.rpc(
+          'process_verified_pro_upgrade',
+          {
+            p_user_id: resolvedUserId,
+            p_reference: data.reference,
+            p_amount: Number(data.amount) / 100,
+            p_gateway_response: data,
+          }
+        )
+
+        if (upgradeErr) {
+          console.error('[paystack-webhook] Error processing charge.success:', upgradeErr)
+          return new Response(JSON.stringify({ error: 'Upgrade reconciliation failed' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+
+        return new Response(JSON.stringify({ received: true, result: upgradeRes }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+
+      return new Response(JSON.stringify({ received: true, skipped: 'invalid_charge_criteria' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    } else if (event === 'transfer.success' && data?.reference) {
       const { error } = await supabaseAdmin.rpc('finalize_paystack_payout', {
         p_transfer_reference: data.reference,
         p_status: 'completed',

@@ -103,6 +103,25 @@ serve(async (req: Request) => {
       )
     }
 
+    // Verify user ownership if user_id is present in Paystack metadata
+    const meta = tx.metadata || {}
+    let metaUserId: string | null =
+      typeof meta.user_id === 'string' && meta.user_id.trim() ? meta.user_id.trim() : null
+    if (!metaUserId && Array.isArray(meta.custom_fields)) {
+      const userField = meta.custom_fields.find(
+        (f: { variable_name?: string; value?: unknown }) => f?.variable_name === 'user_id'
+      )
+      if (userField && typeof userField.value === 'string' && userField.value.trim()) {
+        metaUserId = userField.value.trim()
+      }
+    }
+    if (metaUserId && metaUserId !== user.id) {
+      return new Response(
+        JSON.stringify({ error: 'Forbidden: Payment reference belongs to a different user.' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
     // Process Pro upgrade and commission atomically using privileged service role
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey)
     const { data: upgradeResult, error: upgradeError } = await supabaseAdmin.rpc(

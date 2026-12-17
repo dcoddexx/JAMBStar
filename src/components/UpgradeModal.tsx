@@ -37,6 +37,8 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     amount: 100000, // ₦1,000 in kobo
     publicKey: paystackPublicKey,
     metadata: {
+      user_id: user?.id || '',
+      plan: 'pro_lifetime',
       custom_fields: [
         {
           display_name: 'User ID',
@@ -74,29 +76,18 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
     try {
       // 1. Invoke secure Edge Function for server-side Paystack verification & atomic Pro upgrade
+      const verifiedRef = paymentRef?.reference || paymentReference
       const { data: edgeData, error: edgeError } = await supabase.functions.invoke(
         'verify-paystack-payment',
         {
-          body: { reference: paymentRef?.reference },
+          body: { reference: verifiedRef },
         }
       )
 
       if (edgeError || !edgeData?.success) {
-        // Fallback: If edge function runtime is unreachable (e.g. local offline dev),
-        // call the atomic security definer RPC directly
-        console.warn(
-          'Edge function verification note, checking atomic RPC:',
-          edgeError?.message
+        throw new Error(
+          `Payment verification could not be completed automatically. Please do NOT pay again. Contact support@jambstar.tech with your payment reference (${verifiedRef}) for immediate verification and activation.`
         )
-        const { error: rpcError } = await supabase.rpc('process_verified_pro_upgrade', {
-          p_user_id: user.id,
-          p_reference: paymentRef?.reference || paymentReference,
-          p_amount: 1000.0,
-          p_gateway_response: paymentRef ? { reference: paymentRef.reference } : undefined,
-        })
-        if (rpcError) {
-          throw new Error(rpcError.message || edgeError?.message || 'Payment verification failed.')
-        }
       }
 
       setSuccessMessage('🎉 Congratulations! You have unlocked JAMBStar Pro lifetime access.')

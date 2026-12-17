@@ -69,6 +69,7 @@ export const Quiz: React.FC = () => {
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({})
   const [markedForReview, setMarkedForReview] = useState<Record<string, boolean>>({})
   const [candidateUser, setCandidateUser] = useState<{ id: string; email?: string } | null>(null)
+  const [isProUser, setIsProUser] = useState<boolean>(false)
 
   // Dynamic Countdown Timer State (defaults to 600s = 10 mins in demo mode, or 7200s = 2-hour UTME mock)
   const [timeLeft, setTimeLeft] = useState<number>(() => {
@@ -174,10 +175,24 @@ export const Quiz: React.FC = () => {
         const isGuestOrDemo = searchParams.get('demo') === 'true' || !user
         setIsDemoMode(isGuestOrDemo)
 
+        let userHasPro = false
         if (user) {
           setCandidateUser({ id: user.id, email: user.email })
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('is_pro, tier, role')
+            .eq('id', user.id)
+            .maybeSingle()
+
+          userHasPro =
+            profile?.is_pro === true ||
+            profile?.tier === 'pro' ||
+            profile?.role === 'super_admin' ||
+            profile?.role === 'admin'
+          setIsProUser(userHasPro)
         } else {
           setCandidateUser(null)
+          setIsProUser(false)
         }
 
         // Strict guard: Topic Practice Drills are strictly restricted to Pro tier
@@ -187,19 +202,8 @@ export const Quiz: React.FC = () => {
             navigate('/dashboard?upgradeNotice=topic_drill', { replace: true })
             return
           }
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('is_pro, tier, role')
-            .eq('id', user.id)
-            .maybeSingle()
 
-          const isProUser =
-            profile?.is_pro === true ||
-            profile?.tier === 'pro' ||
-            profile?.role === 'super_admin' ||
-            profile?.role === 'admin'
-
-          if (!isProUser) {
+          if (!userHasPro) {
             try {
               localStorage.removeItem('jambstar_active_cbt_session')
             } catch {
@@ -995,12 +999,27 @@ export const Quiz: React.FC = () => {
                 })}
               </div>
 
-              {/* Explanation in Review Mode */}
+              {/* Explanation in Review Mode (Pro-only UI gate) */}
               {reviewMode && currentQ.explanation && (
-                <div className="mt-5 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900">
-                  <strong>Explanation: </strong>
-                  {currentQ.explanation}
-                </div>
+                isProUser && !isDemoMode ? (
+                  <div className="mt-5 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900">
+                    <strong>Explanation: </strong>
+                    {currentQ.explanation}
+                  </div>
+                ) : (
+                  <div className="mt-5 p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <strong>🔒 Pro Explanation:</strong> Step-by-step explanations are unlocked with JAMBStar Pro (₦1,000 one-time).
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(isDemoMode ? '/pricing' : '/dashboard')}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                    >
+                      Upgrade to Pro (₦1,000)
+                    </button>
+                  </div>
+                )
               )}
             </div>
           ) : (
